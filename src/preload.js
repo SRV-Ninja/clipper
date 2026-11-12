@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld("api", {
   info: (url) => call("info", url),
   add: (items) => call("add", items),
   addImages: (urls) => call("add-images", urls),
+  addShorts: (req) => call("add-shorts", req),
+  chooseMedia: () => call("choose-media"),
   chooseFiles: () => call("choose-files"),
   // Files dragged onto the window: the page can't see their location on disk, so it is looked up here.
   describeDropped: (files) => call("describe-files", Array.from(files).map((f) => webUtils.getPathForFile(f))),

@@ -9,6 +9,10 @@ const core = require("../src/core");
 const { createQueue } = require("../src/queue");
 const images = require("../src/images");
 const converter = require("../src/convert");
+const shorts = require("../src/shorts");
+const caps = require("../src/captions");
+const fonts = require("../src/fonts");
+const reframe = require("../src/reframe");
 const http = require("node:http");
 const ffmpeg = require("ffmpeg-static");
 
@@ -141,6 +145,92 @@ const ffmpeg = require("ffmpeg-static");
   await assert.rejects(run(path.join(dir, "gone.mov"), "mp4"), /no longer there/);
   fs.writeFileSync(path.join(dir, "broken.avi"), "not a video");
   await assert.rejects(run(path.join(dir, "broken.avi"), "mp4"), /isn't a video, sound or picture|damaged/);
+
+  // Shorts: sentence grouping, evenly spaced fallback, captions, and the whole job with a stand-in transcript.
+  const said = [];
+  for (let i = 0, t = 0.5; t < 170; i++) {
+    for (const w of ["This", "is", "sentence", `number ${i}.`]) { said.push({ w, s: t, e: t + 0.3 }); t += 0.4; }
+    t += 0.8;
+  }
+  const lines = shorts.toLines(said);
+  assert.ok(lines.length > 50 && lines[0].text === "This is sentence number 0.");
+  const spaced = shorts.spacedPicks(lines, 3, shorts.LENGTHS.short);
+  assert.equal(spaced.length, 3);
+  assert.ok(spaced.every((p) => p.end - p.start >= 15 && p.end - p.start <= 36), "clips respect the chosen length");
+  assert.ok(spaced.every((p, i) => !i || p.start >= spaced[i - 1].end), "clips never overlap");
+  const noKey = await shorts.pickClips(said, 170, { count: 3, length: "short", key: "" });
+  assert.equal(noKey.usedModel, false);
+  // Caption styles: every preset is complete and uses a real font; bad values fall back to safe ones.
+  assert.ok(caps.PRESETS.length >= 20 && fonts.FONTS.length >= 20);
+  assert.ok(caps.PRESETS.every((p) => fonts.FONTS.some((f) => f.family === p.font) && caps.normalize(p).font === p.font));
+  assert.deepEqual([caps.normalize({ font: "Nope", weight: 950, color: "red", lines: 7, animation: "spin", outline: 99 })].map((n) => [n.font, n.weight, n.color, n.lines, n.animation, n.outline])[0], ["Montserrat", 900, "#FFFFFF", 1, "none", 14]);
+  assert.equal(fonts.nearestWeight("Anton", 900), 400);
+  const text = (id, extra = {}) => caps.buildAss({ words: said, start: 0, end: 20, title: "A {title}", style: { ...caps.PRESETS.find((p) => p.id === id), ...extra }, fontName: "Test Font", italic: false, layout: "fill" });
+  const signal = text("signal");
+  assert.ok(signal.includes("Title,,0,0,0,,A title") && signal.includes("\\c&H1F5AFF&") && signal.includes("Style: Cap,Test Font,82,"));
+  assert.ok(!caps.buildAss({ words: said, start: 0, end: 20, title: "", style: null, fontName: "X", italic: false, layout: "fill" }).includes("Dialogue"), "no style means no captions");
+  // One line versus two: the two-line style joins lines with a break and needs fewer chunks.
+  const one = caps.chunk(said.slice(0, 40), caps.normalize({ lines: 1 }));
+  const two = caps.chunk(said.slice(0, 40), caps.normalize({ lines: 2 }));
+  assert.ok(one.every((c) => c.length === 1) && two.some((c) => c.length === 2) && two.length < one.length);
+  assert.ok(text("clean", { size: "l" }).includes("\\N"), "a long phrase wraps onto a second line");
+  // Gradient: each event is drawn as ten clipped colour bands.
+  const plain = text("signal", { mode: "none", animation: "none" }).split("Dialogue: 0").length - 1;
+  const banded = text("signal", { mode: "none", animation: "none", gradient: "#0000FF" });
+  assert.equal(banded.split("Dialogue: 0").length - 1, plain * 10);
+  assert.ok(/\\clip\(0,0,1080,\d+\)/.test(banded) && /\\clip\(0,\d+,1080,1920\)/.test(banded), "outer bands reach the screen edges");
+  // Animations and spoken-word modes leave their marks.
+  assert.ok(text("signal", { animation: "pop" }).includes("\\t(0,120,\\fscx100\\fscy100)"));
+  assert.ok(text("signal", { animation: "slide" }).includes("\\move(540,"));
+  assert.ok(text("signal", { animation: "fade" }).includes("\\fad(150,"));
+  assert.ok(text("signal", { animation: "bounce" }).includes("\\fscx116"));
+  assert.ok(text("signal", { animation: "reveal" }).includes("\\alpha&HFF&"));
+  assert.ok(text("karaoke").includes("\\alpha&H88&"));
+  assert.ok(text("punch").includes("SENTENCE"), "upper-case presets capitalise the words");
+  assert.ok(/Style: Cap,Test Font,\d+,[^\n]*,3,18,0,2,/.test(text("bar")), "bar style draws a solid box");
+  assert.ok(text("signal", { position: "top" }).includes("\\an8\\pos(540,330)"));
+  assert.ok(caps.buildAss({ words: said, start: 0, end: 20, title: "", style: caps.PRESETS[0], fontName: "X", italic: false, layout: "split" }).includes("\\an5\\pos(540,960)"), "split screen puts captions on the seam");
+  assert.equal(fonts.readFamilyName("/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"), "Inter ExtraBold");
+
+  // Reframing: plans for a face that moves, two faces, a small corner camera, and no face.
+  const face = (x, y = 0.4, size = 0.3) => [{ x, y, size, score: 50 }];
+  const moving = Array.from({ length: 40 }, (_, i) => ({ t: i / 4, faces: face(i < 20 ? 0.25 : 0.75) }));
+  const follow = reframe.planFollow(moving, 1280, 720);
+  assert.equal(follow.moves, 1);
+  assert.ok(follow.filter.startsWith("crop=406:720:x='117+640*clip((t-") && follow.startX === 117);
+  assert.equal(reframe.planFollow(moving.map((s) => ({ ...s, faces: face(0.5 + (s.t % 1) * 0.02) })), 1280, 720).moves, 0, "small movements don't move the frame");
+  assert.equal(reframe.planFollow(moving.map((s) => ({ ...s, faces: [] })), 1280, 720), null);
+  const pair = moving.map((s) => ({ t: s.t, faces: [...face(0.22), ...face(0.78)] }));
+  const split = reframe.planSplit(pair, 1280, 720);
+  assert.ok(/^crop=\d+:\d+:\d+:\d+$/.test(split.top) && Number(split.top.split(":")[2]) < Number(split.bottom.split(":")[2]), "left speaker on top, right speaker below");
+  assert.equal(reframe.planSplit(moving.slice(0, 20), 1280, 720), null, "one person is not a split screen");
+  const cam = reframe.planGameplay(moving.map((s) => ({ t: s.t, faces: face(0.1, 0.8, 0.07) })), 1280, 720);
+  assert.ok(cam.bottom === "crop=608:720:336:0" && Number(cam.top.split(":")[2]) < 200);
+  assert.equal(reframe.planGameplay(moving.map((s) => ({ ...s, faces: [] })), 1280, 720), null);
+
+  const episode = path.join(dir, "episode.mp4");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine", "-t", "170", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", episode]);
+  const shortsDir = path.join(dir, "shorts");
+  const job = { ffmpeg, file: episode, title: "Ep 4: pilot", dir: shortsDir, count: 3, length: "short", layout: "fit", style: caps.PRESETS[0], keys: { deepgram: "k" } };
+  const folder = await shorts.makeShorts(job, () => {}, {}, { transcribe: async () => said });
+  assert.equal(path.basename(folder), "Ep 4 pilot shorts");
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["01 Clip 1.mp4", "02 Clip 2.mp4", "03 Clip 3.mp4", "captions.txt", "transcript.txt"], "only the results are left in the folder");
+  assert.match(fs.readFileSync(path.join(folder, "captions.txt"), "utf8"), /taken at even intervals because no clip-picking key/);
+  // Titles and captions from the picking step are used for file names and captions.txt.
+  const picked = await shorts.makeShorts(job, () => {}, {}, {
+    transcribe: async () => said,
+    pickClips: async () => ({ usedModel: true, picks: [{ start: 10, end: 28, title: "Why cuts matter: part 1", caption: "A short caption." }] }),
+  });
+  assert.deepEqual(fs.readdirSync(picked).filter((f) => f.endsWith(".mp4")), ["01 Why cuts matter part 1.mp4"]);
+  assert.match(fs.readFileSync(path.join(picked, "captions.txt"), "utf8"), /A short caption\./);
+  // A face-based format on a recording with no faces still produces clips, and says what it did.
+  const noFace = await shorts.makeShorts({ ...job, layout: "speaker", count: 1, dataDir: path.join(dir, "appdata") }, () => {}, {}, { transcribe: async () => said });
+  assert.match(fs.readFileSync(path.join(noFace, "captions.txt"), "utf8"), /No face could be found for the Follow speaker format/);
+  assert.deepEqual(fs.readdirSync(noFace).filter((f) => f.startsWith("_") || f === "models"), [], "working files are cleaned up");
+  fs.rmSync(noFace, { recursive: true, force: true });
+  await assert.rejects(shorts.makeShorts({ ...job, keys: {} }, () => {}), /transcription key/);
+  await assert.rejects(shorts.makeShorts({ ...job, file: h264 }, () => {}, {}, { transcribe: async () => said }), /under a minute/);
+  assert.equal(fs.readdirSync(shortsDir).length, 2, "failed runs leave no folder behind");
 
   // Queue: runs up to the limit at once, the rest wait; failures and cancels are reported; history survives a restart.
   const historyFile = path.join(dir, "history.json");

@@ -7,12 +7,15 @@ const engine = require("./engine");
 const { createQueue } = require("./queue");
 const images = require("./images");
 const converter = require("./convert");
+const shorts = require("./shorts");
+const captions = require("./captions");
+const { FONTS } = require("./fonts");
 
 const UI_DIR = path.join(__dirname, "ui");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 const SKINS = ["noir", "paper", "graphite", "signal"];
 const BROWSERS = ["none", "firefox", "chrome", "edge", "brave", "safari"];
-const DEFAULTS = { skin: "signal", simultaneous: 3, browser: "none" };
+const DEFAULTS = { skin: "signal", simultaneous: 3, browser: "none", deepgramKey: "", anthropicKey: "" };
 let win = null;
 let queue = null;
 
@@ -59,6 +62,22 @@ async function runJob(job, onProgress, handle) {
   }
   if (job.kind === "convert") return converter.convert({ ffmpeg: engine.ffmpegPath(), src: job.src, target: job.target }, onProgress, handle);
   const ytdlp = engine.enginePath(dataDir());
+  if (job.kind === "shorts") {
+    if (!job.title) {
+      onProgress({ stage: "Looking up the episode", fraction: 0 });
+      job.title = (await core.getInfo(ytdlp, job.url, loginArgs())).title;
+    }
+    const s = settings();
+    return shorts.makeShorts(
+      {
+        ytdlp, ffmpeg: engine.ffmpegPath(), url: job.url || null, file: job.src || null, title: job.title, dir: outputDir(), extra: loginArgs(),
+        dataDir: dataDir(), count: job.count, length: job.length, layout: job.layout, style: job.style,
+        keys: { deepgram: s.deepgramKey, anthropic: s.anthropicKey },
+      },
+      onProgress,
+      handle
+    );
+  }
   if (!job.title) {
     onProgress({ stage: "Looking up the video", fraction: 0 });
     job.title = (await core.getInfo(ytdlp, job.url, loginArgs())).title;
@@ -85,7 +104,8 @@ function pushJobs() {
 
 function notifyDone(job) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: job.kind === "convert" ? "Conversion done" : "Download done", body: job.title || "Your file is ready." });
+  const title = job.kind === "convert" ? "Conversion done" : job.kind === "shorts" ? "Shorts ready" : "Download done";
+  const n = new Notification({ title, body: job.title || "Your file is ready." });
   n.on("click", () => job.file && shell.showItemInFolder(job.file));
   n.show();
 }
@@ -117,6 +137,14 @@ function publicState(version, error) {
     engineVersion: version, engineError: error, outputDir: outputDir(), appVersion: app.getVersion(),
     qualities: core.QUALITIES, sites: core.SITES.map((x) => x.label), skins: SKINS, browsers: BROWSERS,
     skin: SKINS.includes(s.skin) ? s.skin : DEFAULTS.skin, simultaneous: s.simultaneous, browser: s.browser,
+    // The keys themselves never leave this process; the interface only learns whether each is set.
+    hasTranscriptionKey: !!s.deepgramKey, hasPickingKey: !!s.anthropicKey,
+    // Everything the caption editor offers, so the interface never has to hard-code a list.
+    caption: {
+      presets: captions.PRESETS, fonts: FONTS, animations: captions.ANIMATIONS, modes: captions.MODES,
+      shadows: captions.SHADOWS, positions: captions.POSITIONS, style: s.captionStyle ? captions.normalize(s.captionStyle) : captions.PRESETS[0], on: s.captionsOn !== false,
+    },
+    formats: shorts.FORMATS,
     jobs: queue.list(),
   };
 }
@@ -137,6 +165,9 @@ ipcMain.handle("set", async (_e, patch) => {
   if (SKINS.includes(patch.skin)) clean.skin = patch.skin;
   if (BROWSERS.includes(patch.browser)) clean.browser = patch.browser;
   if (Number.isInteger(patch.simultaneous)) clean.simultaneous = Math.min(6, Math.max(1, patch.simultaneous));
+  for (const k of ["deepgramKey", "anthropicKey"]) if (typeof patch[k] === "string") clean[k] = patch[k].trim().slice(0, 300);
+  if (patch.captionStyle && typeof patch.captionStyle === "object") clean.captionStyle = captions.normalize(patch.captionStyle);
+  if (typeof patch.captionsOn === "boolean") clean.captionsOn = patch.captionsOn;
   saveSettings(clean);
   queue.pump();
   return publicState(await engine.version(dataDir()), null);
@@ -200,6 +231,25 @@ ipcMain.handle("add-images", async (_e, urls) => {
     added++;
   }
   return { added, skipped };
+});
+
+/** One long recording in, several captioned vertical clips out. */
+ipcMain.handle("add-shorts", (_e, req) => {
+  if (!settings().deepgramKey) throw new Error("Add your transcription key in Settings first.");
+  const link = req.url ? core.parseLink(req.url) : null;
+  const file = typeof req.file === "string" && fs.existsSync(req.file) ? req.file : null;
+  if (!link && !file) throw new Error(req.url ? "That isn't a link to a supported site." : "Paste a link or choose a file.");
+  queue.add({
+    kind: "shorts", url: link ? link.url : null, src: link ? null : file,
+    label: `Shorts from ${link ? link.label : "a file"}`, title: link ? "" : path.basename(file, path.extname(file)),
+    count: [3, 5, 8, 10].includes(req.count) ? req.count : 0, length: shorts.LENGTHS[req.length] ? req.length : "medium",
+    layout: shorts.FORMATS[req.layout] ? req.layout : "fit", style: req.style ? captions.normalize(req.style) : null,
+  });
+  return { added: 1 };
+});
+ipcMain.handle("choose-media", async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ["openFile"], title: "Choose a recording" });
+  return r.canceled || !r.filePaths[0] ? null : { path: r.filePaths[0], name: path.basename(r.filePaths[0]) };
 });
 
 const describeFiles = (paths) =>

@@ -135,9 +135,9 @@ function ytdlpArgs({ url, start, end, height, exact, ffmpeg, out, extra = [], au
 }
 
 /** Runs a process, reporting ffmpeg/yt-dlp progress as a 0..1 fraction (of `length` seconds when known). */
-function runTracked(cmd, args, length, onProgress, handle) {
+function runTracked(cmd, args, length, onProgress, handle, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { windowsHide: true });
+    const child = spawn(cmd, args, { windowsHide: true, cwd });
     if (handle) handle.child = child;
     let tail = "";
     const onData = (buf) => {
@@ -164,7 +164,10 @@ function probe(ffmpeg, file) {
     execFile(ffmpeg, ["-hide_banner", "-i", file], { windowsHide: true }, (_err, _out, stderr) => {
       const text = String(stderr);
       const d = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(text);
+      const size = /Stream #\d+:\d+.*?: Video: .*?\b(\d{2,5})x(\d{2,5})\b/.exec(text);
       resolve({
+        width: size ? Number(size[1]) : 0,
+        height: size ? Number(size[2]) : 0,
         video: (/Stream #\d+:\d+.*?: Video: (\w+)/.exec(text) || [])[1] || null,
         audio: (/Stream #\d+:\d+.*?: Audio: (\w+)/.exec(text) || [])[1] || null,
         duration: d ? d[1] * 3600 + d[2] * 60 + Number(d[3]) : 0,

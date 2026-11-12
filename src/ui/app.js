@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
 const state = {
   tab: "new", jobs: [], height: 2160, format: "h264", cut: "exact", qualities: [], sites: [],
   info: null, start: 0, end: 0, seen: null, toastFile: null, files: [], target: null,
+  shorts: { count: 0, length: "medium", layout: "fit", captions: "on", file: null }, cap: null, style: null, hasTranscriptionKey: false,
 };
 let player = null;
 let previewTimer = null;
@@ -82,7 +83,21 @@ function applyState(s) {
     b.dataset.v = h;
     q.appendChild(b);
   }
+  state.hasTranscriptionKey = s.hasTranscriptionKey;
+  const formats = $("s-layout");
+  formats.textContent = "";
+  for (const [id, label] of Object.entries(s.formats)) {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.dataset.v = id;
+    formats.appendChild(b);
+  }
+  // Built once: rebuilding on every settings change would reset what the editor is showing.
+  if (!state.cap) buildCaptionEditor(s.caption);
+  $("k-deepgram").placeholder = s.hasTranscriptionKey ? "Saved. Type a new key to replace it" : "Not set";
+  $("k-anthropic").placeholder = s.hasPickingKey ? "Saved. Type a new key to replace it" : "Not set";
   renderNew();
+  renderShorts();
   renderImages();
   renderConvert();
   if (s.jobs) setJobs(s.jobs);
@@ -113,7 +128,7 @@ $("s-update").addEventListener("click", async (e) => {
 function setTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", b.dataset.tab === tab);
-  for (const t of ["new", "images", "convert", "active", "done"]) show($("tab-" + t), t === tab);
+  for (const t of ["new", "shorts", "images", "convert", "active", "done"]) show($("tab-" + t), t === tab);
 }
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
@@ -304,6 +319,214 @@ $("add-trim").addEventListener("click", () => {
   }]);
 });
 
+/* ---------- shorts ---------- */
+const SHORTS_HELP = {
+  short: "15 to 35 seconds each.", medium: "25 to 60 seconds each.", long: "45 to 90 seconds each.",
+  fit: "Fit keeps the whole picture, with a blurred background above and below.",
+  fill: "Fill crops to the centre of the picture.",
+  speaker: "Follow speaker finds the main face and keeps it centred, gliding across when the speaker changes. For podcasts and interviews.",
+  split: "Split screen stacks the person on the left above the person on the right. For two-person podcasts filmed in one wide shot.",
+  gameplay: "Gameplay puts the streamer's camera on top and the game underneath. The game is cropped around the centre of the screen.",
+};
+
+/* ---------- caption style editor ---------- */
+const WEIGHT_NAMES = { 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Extra bold", 900: "Black" };
+// Real caption sizes in a 1080-pixel-wide frame, and how many characters fit on a line at each.
+const CAPTION_PX = { s: 60, m: 82, l: 104, xl: 128 };
+const LINE_CHARS = { s: 30, m: 22, l: 17, xl: 12 };
+const fontLinks = new Set();
+/** Loads a caption font into the page so presets and the preview show the real typeface. */
+function loadFont(family, weight, italic) {
+  const font = state.cap.fonts.find((f) => f.family === family);
+  const single = font.weights.length === 1;
+  const it = italic && font.italic;
+  const axis = it ? (single ? ":ital@1" : `:ital,wght@1,${weight}`) : single ? "" : `:wght@${weight}`;
+  const href = `https://fonts.googleapis.com/css2?family=${family.replace(/ /g, "+")}${axis}&display=swap`;
+  if (fontLinks.has(href)) return;
+  fontLinks.add(href);
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  document.head.appendChild(link);
+}
+/** Paints a sample of a caption style into `node` using CSS that approximates the rendered result. */
+function paintSample(node, st, lines, activeIndex, px) {
+  loadFont(st.font, st.weight, st.italic);
+  node.textContent = "";
+  node.style.cssText = "";
+  node.style.fontFamily = `"${st.font}", sans-serif`;
+  node.style.fontWeight = st.weight;
+  node.style.fontStyle = st.italic ? "italic" : "normal";
+  node.style.fontSize = px + "px";
+  node.style.textTransform = st.upper ? "uppercase" : "none";
+  node.style.lineHeight = "1.2";
+  const stroke = st.box ? 0 : (st.outline * px) / CAPTION_PX[st.size];
+  const shadow = st.box || st.shadow === "none" ? "" : st.shadow === "hard" ? `${px * 0.07}px ${px * 0.07}px 0 #000` : `0 ${px * 0.04}px ${px * 0.12}px rgba(0,0,0,.7)`;
+  // An outline drawn as four hard shadows sits behind the letters, so it works over gradient fills too.
+  const o = Math.max(0.6, stroke * 0.8);
+  const ring = stroke ? [[o, 0], [-o, 0], [0, o], [0, -o], [o, o], [-o, -o], [o, -o], [-o, o]].map(([x, y]) => `drop-shadow(${x}px ${y}px 0 ${st.outlineColor})`).slice(0, 4).join(" ") : "";
+  let index = -1;
+  for (const line of lines) {
+    const row = el("div");
+    row.style.whiteSpace = "nowrap";
+    line.forEach((w, i) => {
+      index++;
+      const span = el("span", null, w + (i < line.length - 1 ? " " : ""));
+      const current = st.mode === "word" && index === activeIndex && st.highlight;
+      if (st.gradient && !current) {
+        span.style.backgroundImage = `linear-gradient(${st.color}, ${st.gradient})`;
+        span.style.webkitBackgroundClip = "text";
+        span.style.color = "transparent";
+        // Slanted letters lean past their own box; without this the gradient is cut off at the edge.
+        if (st.italic) span.style.paddingRight = "0.14em";
+      } else span.style.color = current ? st.highlight : st.color;
+      if (st.mode === "karaoke" && index > activeIndex) span.style.opacity = "0.45";
+      row.appendChild(span);
+    });
+    node.appendChild(row);
+  }
+  node.style.filter = [ring, shadow ? `drop-shadow(${shadow})` : ""].filter(Boolean).join(" ");
+  if (st.box) {
+    node.style.background = "#000";
+    node.style.padding = `${px * 0.18}px ${px * 0.4}px`;
+    node.style.display = "inline-block";
+  }
+}
+/** Breaks sample text into lines the way the caption engine does for this size and line count. */
+function sampleLines(text, st) {
+  const lines = [[]];
+  for (const w of text.split(" ")) {
+    const line = lines[lines.length - 1];
+    if (line.length && line.join(" ").length + w.length + 1 > LINE_CHARS[st.size]) {
+      if (lines.length >= st.lines) break;
+      lines.push([w]);
+    } else line.push(w);
+  }
+  return lines;
+}
+function renderCaptions() {
+  const st = state.style;
+  const on = state.shorts.captions === "on";
+  show($("cap-editor"), on);
+  $("s-captions").querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.v === state.shorts.captions));
+  if (!on || !st) return;
+  document.querySelectorAll("#presets .preset").forEach((b) => b.classList.toggle("is-on", state.cap.presets.some((p) => p.id === b.dataset.id && sameStyle(p, st))));
+  const font = state.cap.fonts.find((f) => f.family === st.font);
+  const weight = $("c-weight");
+  weight.textContent = "";
+  for (const w of font.weights) weight.appendChild(new Option(WEIGHT_NAMES[w] || w, w, false, w === st.weight));
+  weight.disabled = font.weights.length === 1;
+  for (const k of ["font", "size", "lines", "animation", "mode", "position", "shadow", "outline", "color", "outlineColor"]) $("c-" + k).value = st[k];
+  $("c-highlight").value = st.highlight || "#FF5A1F";
+  $("c-highlight").disabled = st.mode !== "word";
+  $("c-gradient-on").checked = !!st.gradient;
+  $("c-gradient").value = st.gradient || "#FF5A1F";
+  $("c-italic").checked = st.italic;
+  $("c-upper").checked = st.upper;
+  $("c-box").checked = st.box;
+  // Drawn at the same scale as the finished 1080-pixel-wide clip.
+  const scale = ($("cap-preview").clientWidth || 250) / 1080;
+  paintSample($("preview-text"), st, sampleLines("You spend most of the time deciding what to leave out", st), 1, CAPTION_PX[st.size] * scale);
+}
+var STYLE_KEYS = ["font", "weight", "italic", "size", "upper", "lines", "color", "gradient", "highlight", "mode", "outline", "outlineColor", "shadow", "box", "animation", "position"];
+const sameStyle = (a, b) => STYLE_KEYS.every((k) => a[k] === b[k]);
+let saveTimer = null;
+function setStyle(patch) {
+  state.style = { ...state.style, ...patch };
+  const font = state.cap.fonts.find((f) => f.family === state.style.font);
+  if (!font.weights.includes(state.style.weight))
+    state.style.weight = font.weights.reduce((a, b) => (Math.abs(b - state.style.weight) < Math.abs(a - state.style.weight) ? b : a));
+  renderCaptions();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => window.api.set({ captionStyle: state.style }), 400);
+}
+function buildCaptionEditor(cap) {
+  state.cap = cap;
+  state.style = Object.fromEntries(STYLE_KEYS.map((k) => [k, cap.style[k]]));
+  state.shorts.captions = cap.on ? "on" : "off";
+  const box = $("presets");
+  box.textContent = "";
+  for (const p of cap.presets) {
+    const b = el("button", "preset");
+    b.type = "button";
+    b.dataset.id = p.id;
+    b.title = `${p.name}: ${p.font}`;
+    const sample = el("span", "preset-sample");
+    paintSample(sample, p, [[p.name]], p.mode === "word" ? 0 : p.mode === "karaoke" ? -1 : 0, 17);
+    b.appendChild(sample);
+    b.addEventListener("click", () => setStyle(Object.fromEntries(STYLE_KEYS.map((k) => [k, p[k]]))));
+    box.appendChild(b);
+  }
+  const fill = (id, entries) => {
+    $(id).textContent = "";
+    for (const [v, label] of entries) $(id).appendChild(new Option(label, v));
+  };
+  fill("c-font", cap.fonts.map((f) => [f.family, `${f.family} · ${f.kind}`]));
+  fill("c-animation", Object.entries(cap.animations));
+  fill("c-mode", Object.entries(cap.modes));
+  fill("c-position", Object.entries(cap.positions));
+  fill("c-shadow", Object.entries(cap.shadows));
+  renderCaptions();
+}
+for (const k of ["font", "size", "animation", "mode", "position", "shadow", "color", "outlineColor", "highlight"])
+  $("c-" + k).addEventListener("input", (e) => setStyle({ [k]: /olor|highlight/.test(k) ? e.target.value.toUpperCase() : e.target.value }));
+for (const k of ["weight", "lines", "outline"]) $("c-" + k).addEventListener("input", (e) => setStyle({ [k]: Number(e.target.value) }));
+for (const k of ["italic", "upper", "box"]) $("c-" + k).addEventListener("change", (e) => setStyle({ [k]: e.target.checked }));
+$("c-gradient-on").addEventListener("change", (e) => setStyle({ gradient: e.target.checked ? $("c-gradient").value.toUpperCase() : null }));
+$("c-gradient").addEventListener("input", (e) => $("c-gradient-on").checked && setStyle({ gradient: e.target.value.toUpperCase() }));
+function renderShorts() {
+  const sh = state.shorts;
+  for (const [group, key] of [["s-count", "count"], ["s-length", "length"], ["s-layout", "layout"]])
+    $(group).querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", String(b.dataset.v) === String(sh[key])));
+  $("shorts-help").textContent = `${SHORTS_HELP[sh.length]} ${SHORTS_HELP[sh.layout]}`;
+  renderCaptions();
+  show($("shorts-chosen"), !!sh.file);
+  $("shorts-link").disabled = !!sh.file;
+  $("shorts-file").textContent = sh.file ? "Remove file" : "Choose a file";
+  if (sh.file) $("shorts-chosen").textContent = `Using ${sh.file.name}`;
+  show($("shorts-key"), !state.hasTranscriptionKey);
+  $("make-shorts").disabled = !state.hasTranscriptionKey || (!sh.file && !$("shorts-link").value.trim());
+}
+for (const [group, key, num] of [["s-count", "count", true], ["s-length", "length"], ["s-layout", "layout"], ["s-captions", "captions"]]) {
+  $(group).addEventListener("click", (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    state.shorts[key] = num ? Number(v) : v;
+    if (key === "captions") window.api.set({ captionsOn: v === "on" });
+    renderShorts();
+  });
+}
+$("shorts-link").addEventListener("input", renderShorts);
+$("shorts-settings").addEventListener("click", () => $("settings").showModal());
+$("shorts-file").addEventListener("click", async () => {
+  state.shorts.file = state.shorts.file ? null : await window.api.chooseMedia();
+  renderShorts();
+});
+$("make-shorts").addEventListener("click", async () => {
+  const sh = state.shorts;
+  show($("shorts-error"), false);
+  try {
+    await window.api.addShorts({
+      url: sh.file ? null : $("shorts-link").value.trim(), file: sh.file ? sh.file.path : null,
+      count: sh.count, length: sh.length, layout: sh.layout, style: sh.captions === "on" ? state.style : null,
+    });
+    $("shorts-link").value = "";
+    sh.file = null;
+    renderShorts();
+    setTab("active");
+  } catch (err) {
+    $("shorts-error").textContent = err.message;
+    show($("shorts-error"), true);
+  }
+});
+document.querySelectorAll("button[data-key]").forEach((b) =>
+  b.addEventListener("click", async () => {
+    const input = $(b.dataset.input);
+    applyState(await window.api.set({ [b.dataset.key]: input.value }));
+    input.value = "";
+  })
+);
+
 /* ---------- images ---------- */
 const imageLinks = () => $("image-links").value.split(/\s+/).map((s) => s.trim()).filter(Boolean);
 function renderImages() {
@@ -409,7 +632,7 @@ $("convert-go").addEventListener("click", async () => {
 
 /* ---------- lists ---------- */
 function describe(job) {
-  if (job.kind === "image" || job.kind === "convert") return job.label;
+  if (job.kind === "image" || job.kind === "convert" || job.kind === "shorts") return job.label;
   if (job.format === "mp3") return [job.label, job.start != null ? `${formatTime(job.start)} – ${formatTime(job.end)}` : null, "MP3"].filter(Boolean).join(" · ");
   const bits = [job.label];
   if (job.start != null) bits.push(`${formatTime(job.start)} – ${formatTime(job.end)}`);
@@ -485,7 +708,7 @@ $("clear-done").addEventListener("click", () => window.api.clearFinished());
 /* ---------- "download done" notice ---------- */
 function toast(job) {
   state.toastFile = job.file;
-  $("toast-title").textContent = job.kind === "convert" ? "Conversion done" : "Download done";
+  $("toast-title").textContent = job.kind === "convert" ? "Conversion done" : job.kind === "shorts" ? "Shorts ready" : "Download done";
   $("toast-name").textContent = fileName(job.file) || job.title;
   show($("toast"), true);
   clearTimeout(toastTimer);

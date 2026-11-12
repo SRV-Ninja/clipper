@@ -11,6 +11,7 @@
       <span class="brand"><img src="logo.png" alt="" width="26" height="26" />SRV STUDIO</span>
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="new" aria-selected="true">Videos</button>
+        <button role="tab" data-tab="shorts" aria-selected="false">Shorts</button>
         <button role="tab" data-tab="images" aria-selected="false">Images</button>
         <button role="tab" data-tab="convert" aria-selected="false">Convert</button>
         <button role="tab" data-tab="active" aria-selected="false">In progress <span class="count" id="n-active"></span></button>
@@ -95,6 +96,64 @@
         </section>
       </section>
 
+      <section id="tab-shorts" role="tabpanel" hidden>
+        <p class="notice" id="shorts-key" hidden>Shorts needs a transcription key. <button class="text-btn" id="shorts-settings">Open Settings</button></p>
+        <label class="field-label" for="shorts-link">Podcast or interview</label>
+        <div class="source">
+          <input type="text" id="shorts-link" placeholder="Paste a link to the full episode" spellcheck="false" />
+          <span class="hint">or</span>
+          <button class="btn btn-ghost" id="shorts-file">Choose a file</button>
+        </div>
+        <p class="hint" id="shorts-chosen" hidden></p>
+        <div class="options">
+          <div><span class="field-label">Clips</span><div class="seg" id="s-count"><button type="button" data-v="0">Auto</button><button type="button" data-v="3">3</button><button type="button" data-v="5">5</button><button type="button" data-v="8">8</button><button type="button" data-v="10">10</button></div></div>
+          <div><span class="field-label">Length</span><div class="seg" id="s-length"><button type="button" data-v="short">Short</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="long">Long</button></div></div>
+        </div>
+        <div class="options">
+          <div><span class="field-label">Format</span><div class="seg" id="s-layout"></div></div>
+        </div>
+        <p class="hint" id="shorts-help"></p>
+
+        <div class="cap-head">
+          <span class="field-label">Captions</span>
+          <div class="seg" id="s-captions"><button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div>
+        </div>
+        <div id="cap-editor">
+          <div class="cap-grid">
+            <div class="presets" id="presets"></div>
+            <div class="cap-side">
+              <div class="preview" id="cap-preview"><div id="preview-text"></div></div>
+              <p class="hint">Preview is approximate. Animations show in the finished clip.</p>
+            </div>
+          </div>
+          <details class="custom">
+            <summary>Customise</summary>
+            <div class="custom-grid">
+              <label><span class="field-label">Font</span><select id="c-font"></select></label>
+              <label><span class="field-label">Weight</span><select id="c-weight"></select></label>
+              <label><span class="field-label">Size</span><select id="c-size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="xl">Extra large</option></select></label>
+              <label><span class="field-label">Lines</span><select id="c-lines"><option value="1">Single line</option><option value="2">Two lines</option></select></label>
+              <label><span class="field-label">Animation</span><select id="c-animation"></select></label>
+              <label><span class="field-label">Spoken word</span><select id="c-mode"></select></label>
+              <label><span class="field-label">Position</span><select id="c-position"></select></label>
+              <label><span class="field-label">Shadow</span><select id="c-shadow"></select></label>
+              <label><span class="field-label">Outline</span><input type="range" id="c-outline" min="0" max="14" step="1" /></label>
+              <label><span class="field-label">Text colour</span><input type="color" id="c-color" /></label>
+              <label><span class="field-label">Outline colour</span><input type="color" id="c-outlineColor" /></label>
+              <label><span class="field-label">Spoken-word colour</span><input type="color" id="c-highlight" /></label>
+              <label class="check"><input type="checkbox" id="c-gradient-on" /> Gradient to <input type="color" id="c-gradient" /></label>
+              <label class="check"><input type="checkbox" id="c-italic" /> Italic</label>
+              <label class="check"><input type="checkbox" id="c-upper" /> All capitals</label>
+              <label class="check"><input type="checkbox" id="c-box" /> Solid bar behind text</label>
+            </div>
+          </details>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" id="make-shorts">Make shorts</button>
+        </div>
+        <p class="error" id="shorts-error" hidden></p>
+      </section>
+
       <section id="tab-images" role="tabpanel" hidden>
         <label class="field-label" for="image-links">Links</label>
         <textarea id="image-links" rows="4" placeholder="Paste one or more links, one per line" spellcheck="false"></textarea>
@@ -165,6 +224,13 @@
         <label class="field-label" for="s-browser">Use logins from</label>
         <select id="s-browser"></select>
         <p class="hint">Instagram and some other sites only show videos to signed-in visitors. Choose the browser on this computer where you are signed in. Firefox is the most reliable.</p>
+      </div>
+      <div class="set">
+        <label class="field-label" for="k-deepgram">Transcription key (Deepgram)</label>
+        <div class="key"><input type="password" id="k-deepgram" autocomplete="off" spellcheck="false" /><button class="btn btn-ghost btn-sm" data-key="deepgramKey" data-input="k-deepgram">Save</button></div>
+        <label class="field-label" for="k-anthropic">Clip-picking key (Anthropic)</label>
+        <div class="key"><input type="password" id="k-anthropic" autocomplete="off" spellcheck="false" /><button class="btn btn-ghost btn-sm" data-key="anthropicKey" data-input="k-anthropic">Save</button></div>
+        <p class="hint">Used only by Shorts. The transcription key is required. Without the clip-picking key, clips are taken at even intervals instead of the best moments. Keys are stored on this computer.</p>
       </div>
       <div class="set">
         <span class="field-label">Save folder</span>
