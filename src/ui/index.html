@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clipper</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <span class="logo">
+        <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="var(--accent)" />
+          <rect x="6" y="7" width="3.5" height="18" rx="1.75" fill="var(--accent-ink)" />
+          <rect x="22.5" y="7" width="3.5" height="18" rx="1.75" fill="var(--accent-ink)" />
+          <path d="M13 10.5v11l8-5.5z" fill="var(--accent-ink)" />
+        </svg>
+        Clipper
+      </span>
+      <button class="link" id="open-settings">Settings</button>
+    </header>
+
+    <main>
+      <p class="notice" id="engine-problem" hidden></p>
+
+      <form class="urlbar" id="url-form">
+        <input id="url" type="text" placeholder="Paste a YouTube link…" aria-label="YouTube link" autofocus />
+        <button class="btn btn-primary" id="load">Load video</button>
+      </form>
+      <p class="error" id="load-error" hidden></p>
+
+      <section class="card editor" id="editor" hidden>
+        <div class="player" id="player"><div class="player-fallback">Preview player</div></div>
+
+        <div class="controls">
+          <div>
+            <h1 id="title"></h1>
+            <p class="muted" id="meta"></p>
+          </div>
+
+          <div class="range" aria-label="Section to keep">
+            <div class="range-track"></div>
+            <div class="range-fill" id="fill"></div>
+            <input type="range" id="r-start" aria-label="Start" min="0" />
+            <input type="range" id="r-end" aria-label="End" min="0" />
+          </div>
+
+          <div class="times">
+            <label class="time">
+              <span class="field-label">Start</span>
+              <input type="text" id="t-start" inputmode="decimal" />
+              <button type="button" class="link" id="ph-start">Use playhead</button>
+            </label>
+            <label class="time">
+              <span class="field-label">End</span>
+              <input type="text" id="t-end" inputmode="decimal" />
+              <button type="button" class="link" id="ph-end">Use playhead</button>
+            </label>
+            <div class="clip-length">
+              <span class="field-label">Clip length</span>
+              <strong id="length"></strong>
+              <button type="button" class="link" id="preview">▶ Preview</button>
+            </div>
+          </div>
+
+          <div>
+            <span class="field-label">Quality</span>
+            <div class="chips" id="qualities"></div>
+          </div>
+
+          <div class="options">
+            <div>
+              <span class="field-label">Cut</span>
+              <div class="seg" id="cut">
+                <button type="button" data-v="exact" class="is-on">Exact</button>
+                <button type="button" data-v="fast">Fast</button>
+              </div>
+            </div>
+            <div>
+              <span class="field-label">File</span>
+              <div class="seg" id="format">
+                <button type="button" data-v="h264" class="is-on">MP4 (H.264)</button>
+                <button type="button" data-v="original">Original</button>
+              </div>
+            </div>
+          </div>
+          <p class="muted small" id="option-help"></p>
+
+          <div class="action" id="action-idle">
+            <button class="btn btn-primary btn-lg" id="go"></button>
+            <p class="muted small">Saves to <button type="button" class="link" id="folder"></button></p>
+          </div>
+          <div class="action" id="action-busy" role="status" hidden>
+            <div class="bar"><div id="bar"></div></div>
+            <p class="muted small"><span id="stage"></span> <button type="button" class="link" id="cancel">Cancel</button></p>
+          </div>
+          <p class="error" id="clip-error" hidden></p>
+        </div>
+      </section>
+
+      <section id="done-section" hidden>
+        <h2>Finished clips</h2>
+        <ul class="done" id="done"></ul>
+      </section>
+    </main>
+
+    <dialog id="settings">
+      <h2>Settings</h2>
+      <dl>
+        <dt>Save folder</dt>
+        <dd><span id="s-folder"></span> <button class="link" id="s-change">Change</button> · <button class="link" id="s-open">Open</button></dd>
+        <dt>Download engine</dt>
+        <dd><span id="s-engine"></span> <button class="link" id="s-update">Update engine</button></dd>
+        <dt>App version</dt>
+        <dd id="s-app"></dd>
+      </dl>
+      <p class="muted small">If downloads suddenly stop working, update the engine first. YouTube changes often and the engine is updated to keep up.</p>
+      <p class="muted small">Only download videos you own or have the right to use.</p>
+      <button class="btn btn-ghost" id="s-close">Close</button>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>
