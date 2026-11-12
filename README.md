@@ -1,9 +1,15 @@
-# Clipper
+# SRV Studio
 
-Internal desktop app: paste a YouTube link, mark the exact section, save only that part in up to 4K.
+Internal desktop app for downloading and trimming videos from YouTube, Instagram, TikTok, X and Pinterest.
 Runs on Windows and macOS. Everything happens on the editor's own computer.
 
-## Try it on your computer
+- Paste one link or many; several download at the same time
+- Trim an exact section of a single video (with a preview player for YouTube)
+- Up to 4K, saved as MP4 (H.264) or in the site's original format
+- Tabs for what is downloading and what is done, with "Show in folder"
+- Four skins, switchable in Settings
+
+## Run it on your computer
 
 Needs [Node.js 22+](https://nodejs.org).
 
@@ -17,29 +23,28 @@ npm start
 
 On first launch the app downloads its download engine (yt-dlp) into its own data folder. ffmpeg is bundled.
 
-## Build the Windows installer
+## Release a new Windows installer
 
-Push this folder to a GitHub repository, then in the repository open **Actions → Build installers → Run workflow**.
-When it finishes, download `Clipper-Windows` from the run page; it contains the `.exe` installer.
-(Building a Windows installer on a Mac directly is unreliable, which is why this uses GitHub's Windows machines.)
+Push a tag that starts with `v` (for example `v0.2.0`). GitHub builds the installer and attaches it to a
+release on the repository's Releases page. The installer is not code-signed, so Windows SmartScreen shows a
+warning the first time: choose **More info → Run anyway**.
 
-The installer is not code-signed, so Windows SmartScreen shows a warning the first time:
-choose **More info → Run anyway**.
+## Settings worth knowing
 
-## Options in the app
-
-- **Cut: Exact** starts and ends on the chosen frame (re-encodes; slower). **Fast** snaps to keyframes.
-- **File: MP4 (H.264)** opens in every editor; 4K sources are converted. **Original** keeps YouTube's VP9/AV1 in an MKV.
-- **Settings → Update engine**: do this first whenever downloads stop working.
+- **Use logins from**: Instagram and some other sites only serve videos to signed-in visitors. Pick the browser
+  on that computer where the editor is signed in. Firefox is the most reliable.
+- **Update engine**: do this first whenever downloads stop working.
 
 ## Code
 
 | File | What it does |
 | --- | --- |
-| `src/core.js` | Link parsing, yt-dlp and ffmpeg calls, file naming |
+| `src/core.js` | Link recognition, yt-dlp and ffmpeg calls, file naming |
+| `src/queue.js` | Simultaneous downloads and the finished-downloads history |
 | `src/engine.js` | Downloads and updates yt-dlp; locates the bundled ffmpeg |
-| `src/main.js` | App window and the bridge between interface and core |
-| `src/ui/` | The interface |
+| `src/main.js` | App window, settings, and the bridge between interface and core |
+| `src/ui/` | The interface and skins |
+| `design/` | Logo marks and the options page generator |
 | `test/core.test.js` | `npm test` |
 
 Only download videos you own or have the right to use.

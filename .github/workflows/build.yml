@@ -24,4 +24,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --title "Clipper $GITHUB_REF_NAME" --notes "Windows installer. Download the .exe below."
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --title "SRV Studio $GITHUB_REF_NAME" --notes "Windows installer. Download the .exe below."

@@ -8,12 +8,17 @@ const call = (channel, ...args) =>
 
 contextBridge.exposeInMainWorld("api", {
   state: () => call("state"),
+  set: (patch) => call("set", patch),
   updateEngine: () => call("update-engine"),
   chooseFolder: () => call("choose-folder"),
   info: (url) => call("info", url),
-  clip: (req) => call("clip", req),
-  cancel: () => call("cancel"),
+  add: (items) => call("add", items),
+  cancel: (id) => call("cancel", id),
+  retry: (id) => call("retry", id),
+  remove: (id) => call("remove", id),
+  clearFinished: () => call("clear-finished"),
   reveal: (file) => call("reveal", file),
+  openFile: (file) => call("open-file", file),
   openFolder: () => call("open-folder"),
-  onProgress: (fn) => ipcRenderer.on("progress", (_e, p) => fn(p)),
+  onJobs: (fn) => ipcRenderer.on("jobs", (_e, jobs) => fn(jobs)),
 });

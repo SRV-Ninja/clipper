@@ -1,22 +1,26 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Notification, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const core = require("./core");
 const engine = require("./engine");
+const { createQueue } = require("./queue");
 
 const UI_DIR = path.join(__dirname, "ui");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
+const SKINS = ["noir", "paper", "graphite", "signal"];
+const BROWSERS = ["none", "firefox", "chrome", "edge", "brave", "safari"];
+const DEFAULTS = { skin: "signal", simultaneous: 3, browser: "none" };
 let win = null;
-let job = null;
+let queue = null;
 
 const dataDir = () => app.getPath("userData");
 const settingsFile = () => path.join(dataDir(), "settings.json");
 function settings() {
   try {
-    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+    return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), "utf8")) };
   } catch {
-    return {};
+    return { ...DEFAULTS };
   }
 }
 function saveSettings(patch) {
@@ -25,7 +29,9 @@ function saveSettings(patch) {
   fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2));
   return next;
 }
-const outputDir = () => settings().outputDir || path.join(app.getPath("downloads"), "Clipper");
+const outputDir = () => settings().outputDir || path.join(app.getPath("downloads"), "SRV Studio");
+/** Lets yt-dlp use the logins of a browser on this computer, for sites that need one. */
+const loginArgs = () => (settings().browser !== "none" ? ["--cookies-from-browser", settings().browser] : []);
 
 /**
  * The interface is served from a local web address rather than opened as a file,
@@ -44,10 +50,49 @@ function serveUi() {
   });
 }
 
+async function runJob(job, onProgress, handle) {
+  const ytdlp = engine.enginePath(dataDir());
+  if (!job.title) {
+    onProgress({ stage: "Looking up the video", fraction: 0 });
+    job.title = (await core.getInfo(ytdlp, job.url, loginArgs())).title;
+  }
+  if (handle.cancelled) throw Object.assign(new Error("Cancelled."), { cancelled: true });
+  return core.makeClip(
+    {
+      ytdlp, ffmpeg: engine.ffmpegPath(), url: job.url, title: job.title, start: job.start, end: job.end,
+      height: job.height, exact: job.exact, format: job.format, dir: outputDir(), extra: loginArgs(),
+    },
+    onProgress,
+    handle
+  );
+}
+
+let pushTimer = null;
+function pushJobs() {
+  if (pushTimer) return;
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    win?.webContents.send("jobs", queue.list());
+  }, 150);
+}
+
+function notifyDone(job) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: "Download done", body: job.title || "Your video is ready." });
+  n.on("click", () => job.file && shell.showItemInFolder(job.file));
+  n.show();
+}
+
 async function createWindow() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  queue = createQueue({
+    runJob, onChange: pushJobs, onDone: notifyDone,
+    getLimit: () => settings().simultaneous,
+    historyFile: path.join(dataDir(), "history.json"),
+  });
   const port = await serveUi();
   win = new BrowserWindow({
-    width: 1180, height: 800, minWidth: 760, minHeight: 600, backgroundColor: "#0b0c0f", title: "Clipper",
+    width: 1120, height: 780, minWidth: 720, minHeight: 560, backgroundColor: "#050505", title: "SRV Studio",
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
@@ -59,6 +104,16 @@ async function createWindow() {
   win.loadURL(`http://127.0.0.1:${port}/index.html`);
 }
 
+function publicState(version, error) {
+  const s = settings();
+  return {
+    engineVersion: version, engineError: error, outputDir: outputDir(), appVersion: app.getVersion(),
+    qualities: core.QUALITIES, sites: core.SITES.map((x) => x.label), skins: SKINS, browsers: BROWSERS,
+    skin: SKINS.includes(s.skin) ? s.skin : DEFAULTS.skin, simultaneous: s.simultaneous, browser: s.browser,
+    jobs: queue.list(),
+  };
+}
+
 ipcMain.handle("state", async () => {
   let version = null;
   let error = null;
@@ -67,7 +122,17 @@ ipcMain.handle("state", async () => {
   } catch (e) {
     error = e.message;
   }
-  return { engineVersion: version, engineError: error, outputDir: outputDir(), appVersion: app.getVersion(), qualities: core.QUALITIES };
+  return publicState(version, error);
+});
+
+ipcMain.handle("set", async (_e, patch) => {
+  const clean = {};
+  if (SKINS.includes(patch.skin)) clean.skin = patch.skin;
+  if (BROWSERS.includes(patch.browser)) clean.browser = patch.browser;
+  if (Number.isInteger(patch.simultaneous)) clean.simultaneous = Math.min(6, Math.max(1, patch.simultaneous));
+  saveSettings(clean);
+  queue.pump();
+  return publicState(await engine.version(dataDir()), null);
 });
 
 ipcMain.handle("update-engine", async () => engine.update(dataDir()));
@@ -79,37 +144,44 @@ ipcMain.handle("choose-folder", async () => {
 });
 
 ipcMain.handle("info", async (_e, url) => {
-  const id = core.parseVideoId(url);
-  if (!id) throw new Error("That doesn't look like a YouTube link.");
-  return core.getInfo(engine.enginePath(dataDir()), id);
+  const link = core.parseLink(url);
+  if (!link) throw new Error("That isn't a link to a supported site.");
+  const info = await core.getInfo(engine.enginePath(dataDir()), link.url, loginArgs());
+  return { ...info, site: link.site, label: link.label, url: link.url, id: link.id || null };
 });
 
-ipcMain.handle("clip", async (_e, req) => {
-  if (job) throw new Error("A clip is already in progress.");
-  const id = core.parseVideoId(req.url);
-  const start = Number(req.start);
-  const end = Number(req.end);
-  if (!id) throw new Error("That doesn't look like a YouTube link.");
-  if (!(end - start >= 0.5) || start < 0) throw new Error("Pick a section at least half a second long.");
-  if (!core.QUALITIES.includes(Number(req.height))) throw new Error("Unknown quality.");
-  job = {};
-  try {
-    return await core.makeClip(
-      {
-        ytdlp: engine.enginePath(dataDir()), ffmpeg: engine.ffmpegPath(), id, title: String(req.title || id),
-        start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10, height: Number(req.height),
-        exact: !!req.exact, format: req.format === "original" ? "original" : "h264", dir: outputDir(),
-      },
-      (p) => win?.webContents.send("progress", p),
-      job
-    );
-  } finally {
-    job = null;
+/** Adds one job per link. Returns how many were added and which links were skipped. */
+ipcMain.handle("add", async (_e, items) => {
+  const skipped = [];
+  let added = 0;
+  for (const item of Array.isArray(items) ? items.slice(0, 200) : []) {
+    const link = core.parseLink(item.url);
+    const height = Number(item.height);
+    const trim = item.start != null && item.end != null;
+    const start = trim ? Math.round(Number(item.start) * 10) / 10 : null;
+    const end = trim ? Math.round(Number(item.end) * 10) / 10 : null;
+    if (!link || !core.QUALITIES.includes(height) || (trim && !(end - start >= 0.5 && start >= 0))) {
+      skipped.push(String(item.url).slice(0, 120));
+      continue;
+    }
+    queue.add({
+      url: link.url, site: link.site, label: link.label, title: item.title ? String(item.title).slice(0, 300) : "",
+      start, end, height, exact: !!item.exact, format: item.format === "original" ? "original" : "h264",
+    });
+    added++;
   }
+  return { added, skipped };
 });
 
-ipcMain.handle("cancel", () => job && core.cancel(job));
-ipcMain.handle("reveal", (_e, file) => shell.showItemInFolder(file));
+ipcMain.handle("cancel", (_e, id) => queue.cancel(id, core.cancel));
+ipcMain.handle("retry", (_e, id) => queue.retry(id));
+ipcMain.handle("remove", (_e, id) => queue.remove(id));
+ipcMain.handle("clear-finished", () => queue.clearFinished());
+ipcMain.handle("reveal", (_e, file) => {
+  if (typeof file === "string" && fs.existsSync(file)) shell.showItemInFolder(file);
+  else shell.openPath(outputDir());
+});
+ipcMain.handle("open-file", (_e, file) => (typeof file === "string" && fs.existsSync(file) ? shell.openPath(file) : "missing"));
 ipcMain.handle("open-folder", () => {
   fs.mkdirSync(outputDir(), { recursive: true });
   return shell.openPath(outputDir());
@@ -117,6 +189,6 @@ ipcMain.handle("open-folder", () => {
 
 app.whenReady().then(createWindow);
 app.on("window-all-closed", () => {
-  if (job) core.cancel(job);
+  queue?.cancelAll(core.cancel);
   app.quit();
 });

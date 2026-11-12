@@ -5,16 +5,29 @@ const path = require("node:path");
 
 const QUALITIES = [2160, 1440, 1080, 720, 480];
 
-/** Accepts the usual YouTube URL shapes and returns the 11-character video id. */
-function parseVideoId(input) {
-  let url;
+const SITES = [
+  { site: "youtube", label: "YouTube", test: (h) => h === "youtu.be" || /(^|\.)youtube(-nocookie)?\.com$/.test(h) },
+  { site: "instagram", label: "Instagram", test: (h) => /(^|\.)instagram\.com$/.test(h) },
+  { site: "tiktok", label: "TikTok", test: (h) => /(^|\.)tiktok\.com$/.test(h) },
+  { site: "x", label: "X", test: (h) => /(^|\.)(twitter|x)\.com$/.test(h) },
+  { site: "pinterest", label: "Pinterest", test: (h) => h === "pin.it" || /(^|\.)pinterest\.[a-z.]{2,6}$/.test(h) },
+];
+
+function toUrl(input) {
   try {
     const raw = String(input || "").trim();
-    url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
     return null;
   }
-  const host = url.hostname.replace(/^(www\.|m\.|music\.)/, "");
+}
+
+/** Accepts the usual YouTube URL shapes and returns the 11-character video id. */
+function parseVideoId(input) {
+  const url = toUrl(input);
+  if (!url) return null;
+  const host = url.hostname.toLowerCase().replace(/^(www\.|m\.|music\.)/, "");
   let id = null;
   if (host === "youtu.be") id = url.pathname.slice(1).split("/")[0];
   else if (host === "youtube.com" || host === "youtube-nocookie.com") {
@@ -29,35 +42,54 @@ function parseVideoId(input) {
 
 const watchUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
+/** Recognises a link to a supported site. Returns { site, label, url, id? } or null. */
+function parseLink(input) {
+  const url = toUrl(input);
+  if (!url) return null;
+  const host = url.hostname.toLowerCase();
+  const match = SITES.find((s) => s.test(host));
+  if (!match) return null;
+  if (match.site === "youtube") {
+    const id = parseVideoId(url.href);
+    return id ? { site: "youtube", label: "YouTube", url: watchUrl(id), id } : null;
+  }
+  return { site: match.site, label: match.label, url: url.href };
+}
+
 function friendlyError(raw) {
   const s = String(raw).toLowerCase();
-  if (s.includes("private video")) return "That video is private.";
+  if (s.includes("private video") || s.includes("this account is private")) return "That video is private.";
   if (s.includes("confirm your age") || s.includes("age-restricted")) return "That video is age-restricted and can't be fetched.";
-  if (s.includes("video unavailable") || s.includes("is not available")) return "That video is unavailable.";
-  if (s.includes("sign in to confirm") || s.includes("http error 429")) return "YouTube is rate-limiting this connection. Wait a few minutes and try again.";
+  if (s.includes("login required") || s.includes("log in") || s.includes("rate-limit reached") || s.includes("cookies"))
+    return "This site wants a login. In Settings, choose the browser you're signed in with, then try again.";
+  if (s.includes("video unavailable") || s.includes("is not available") || s.includes("has been removed")) return "That video is unavailable.";
+  if (s.includes("sign in to confirm") || s.includes("http error 429")) return "The site is rate-limiting this connection. Wait a few minutes and try again.";
   if (s.includes("requested format is not available")) return "That quality isn't available for this video.";
+  if (s.includes("no video") || s.includes("unsupported url")) return "No video was found at that link.";
   if (s.includes("enoent")) return "The download engine is missing. Use Settings → Update engine.";
-  if (s.includes("unable to download") || s.includes("getaddrinfo") || s.includes("timed out")) return "Couldn't reach YouTube. Check the internet connection.";
+  if (s.includes("unable to download") || s.includes("getaddrinfo") || s.includes("timed out")) return "Couldn't reach the site. Check the internet connection.";
   const last = String(raw).trim().split("\n").filter((l) => /error/i.test(l)).pop();
   return last ? last.replace(/^ERROR:\s*/i, "").slice(0, 200) : "Something went wrong. Try updating the engine in Settings.";
 }
 
-/** Title, length and best available quality for a video. */
-function getInfo(ytdlp, id) {
+/** Title, length and best available quality for a video. `extra` carries login options. */
+function getInfo(ytdlp, url, extra = []) {
   return new Promise((resolve, reject) => {
-    execFile(ytdlp, ["-J", "--no-playlist", "--no-warnings", watchUrl(id)], { timeout: 60_000, maxBuffer: 128 * 1024 * 1024, windowsHide: true },
+    execFile(ytdlp, ["-J", "--no-playlist", "--playlist-items", "1", "--no-warnings", ...extra, "--", url],
+      { timeout: 90_000, maxBuffer: 128 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err) return reject(new Error(friendlyError(stderr || err.message)));
         try {
-          const j = JSON.parse(stdout);
-          if (j.is_live) return reject(new Error("Live streams can't be trimmed until they finish."));
+          let j = JSON.parse(stdout);
+          if (Array.isArray(j.entries)) j = j.entries[0] || j; // posts with several videos: take the first
+          if (j.is_live) return reject(new Error("Live streams can't be downloaded until they finish."));
           const heights = (j.formats || []).filter((f) => f.vcodec && f.vcodec !== "none" && f.height).map((f) => f.height);
           resolve({
-            id,
-            title: String(j.title || "Untitled"),
+            title: String(j.title || j.id || "Untitled"),
             channel: String(j.uploader || j.channel || ""),
             duration: Number(j.duration) || 0,
             maxHeight: heights.length ? Math.max(...heights) : 1080,
+            thumbnail: typeof j.thumbnail === "string" ? j.thumbnail : "",
           });
         } catch {
           reject(new Error("Couldn't read that video's details."));
@@ -68,7 +100,7 @@ function getInfo(ytdlp, id) {
 
 /** "My: video / title?" -> "My video title" */
 function safeName(title) {
-  return String(title).replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "").slice(0, 80) || "clip";
+  return String(title).replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "").slice(0, 80).trim() || "video";
 }
 
 const stamp = (t) => {
@@ -84,20 +116,23 @@ function freePath(dir, base, ext) {
   return file;
 }
 
-function ytdlpArgs({ id, start, end, height, exact, ffmpeg, out }) {
+/** `start`/`end` are optional: without them the whole video is downloaded. */
+function ytdlpArgs({ url, start, end, height, exact, ffmpeg, out, extra = [] }) {
+  const section = start != null && end != null;
   return [
     "-f", `bv*[height<=${height}]+ba/b[height<=${height}]/b`,
-    "--download-sections", `*${start}-${end}`,
-    ...(exact ? ["--force-keyframes-at-cuts"] : []),
+    ...(section ? ["--download-sections", `*${start}-${end}`] : []),
+    ...(section && exact ? ["--force-keyframes-at-cuts"] : []),
     "--merge-output-format", "mkv",
     "--ffmpeg-location", ffmpeg,
-    "--no-playlist", "--no-warnings", "--newline", "--no-part", "--no-mtime",
+    "--no-playlist", "--playlist-items", "1", "--no-warnings", "--newline", "--no-part", "--no-mtime",
+    ...extra,
     "-o", out,
-    watchUrl(id),
+    "--", url,
   ];
 }
 
-/** Runs a process, reporting ffmpeg/yt-dlp progress as a 0..1 fraction of `length` seconds. */
+/** Runs a process, reporting ffmpeg/yt-dlp progress as a 0..1 fraction (of `length` seconds when known). */
 function runTracked(cmd, args, length, onProgress, handle) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { windowsHide: true });
@@ -106,7 +141,7 @@ function runTracked(cmd, args, length, onProgress, handle) {
     const onData = (buf) => {
       const text = buf.toString();
       tail = (tail + text).slice(-6000);
-      const t = [...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop();
+      const t = length ? [...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop() : null;
       if (t) return onProgress(Math.min(0.99, (t[1] * 3600 + t[2] * 60 + Number(t[3])) / Math.max(length, 0.1)));
       const p = [...text.matchAll(/\[download\]\s+(\d+(?:\.\d+)?)%/g)].pop();
       if (p) onProgress(Math.min(0.99, Number(p[1]) / 100));
@@ -121,34 +156,41 @@ function runTracked(cmd, args, length, onProgress, handle) {
   });
 }
 
-/** Video codec of a file, read from ffmpeg's own description of it (there is no ffprobe bundled). */
-function videoCodec(ffmpeg, file) {
+/** Codecs and length of a file, read from ffmpeg's own description of it (there is no ffprobe bundled). */
+function probe(ffmpeg, file) {
   return new Promise((resolve) => {
     execFile(ffmpeg, ["-hide_banner", "-i", file], { windowsHide: true }, (_err, _out, stderr) => {
-      const m = /Stream #\d+:\d+.*?: Video: (\w+)/.exec(String(stderr));
-      resolve(m ? m[1] : null);
+      const text = String(stderr);
+      const d = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(text);
+      resolve({
+        video: (/Stream #\d+:\d+.*?: Video: (\w+)/.exec(text) || [])[1] || null,
+        audio: (/Stream #\d+:\d+.*?: Audio: (\w+)/.exec(text) || [])[1] || null,
+        duration: d ? d[1] * 3600 + d[2] * 60 + Number(d[3]) : 0,
+      });
     });
   });
 }
+const videoCodec = (ffmpeg, file) => probe(ffmpeg, file).then((p) => p.video);
 
 /**
- * Downloads one section and leaves a single file in `dir`.
- * format "h264": MP4 with H.264 + AAC, which every editor opens (re-encodes unless already H.264).
- * format "original": whatever YouTube serves (VP9/AV1 at 4K), in an MKV, untouched.
+ * Downloads one video (or one section of it) and leaves a single file in `dir`.
+ * format "h264": MP4 with H.264 + AAC, which every editor opens (re-encodes only what isn't already that).
+ * format "original": whatever the site serves, in an MKV, untouched.
  */
 async function makeClip(opts, onProgress, handle = {}) {
-  const { ytdlp, ffmpeg, id, title, start, end, height, exact, format, dir } = opts;
-  const length = end - start;
+  const { ytdlp, ffmpeg, url, title, start, end, height, exact, format, dir, extra } = opts;
+  const section = start != null && end != null;
   fs.mkdirSync(dir, { recursive: true });
-  const base = `${safeName(title)} [${stamp(start)}-${stamp(end)}] ${height}p`;
+  const base = section ? `${safeName(title)} [${stamp(start)}-${stamp(end)}] ${height}p` : safeName(title);
   const raw = freePath(dir, `${base}.download`, "mkv");
   const cleanup = () => fs.rmSync(raw, { force: true });
+  const stage = section && exact ? "Downloading and cutting" : "Downloading";
 
   try {
-    onProgress({ stage: exact ? "Downloading and cutting" : "Downloading", fraction: 0 });
-    await runTracked(ytdlp, ytdlpArgs({ id, start, end, height, exact, ffmpeg, out: raw }), length,
-      (f) => onProgress({ stage: exact ? "Downloading and cutting" : "Downloading", fraction: f }), handle);
-    if (!fs.existsSync(raw)) throw Object.assign(new Error("no file"), { tail: "The download finished without producing a file." });
+    onProgress({ stage, fraction: 0 });
+    await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra }), section ? end - start : 0,
+      (f) => onProgress({ stage, fraction: f }), handle);
+    if (!fs.existsSync(raw)) throw Object.assign(new Error("no file"), { tail: "No video was found at that link." });
 
     if (format === "original") {
       const out = freePath(dir, base, "mkv");
@@ -157,14 +199,14 @@ async function makeClip(opts, onProgress, handle = {}) {
     }
 
     const out = freePath(dir, base, "mp4");
-    const codec = await videoCodec(ffmpeg, raw);
-    const video = codec === "h264"
-      ? ["-c:v", "copy"]
-      : ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"];
-    onProgress({ stage: codec === "h264" ? "Saving" : "Converting to H.264", fraction: 0 });
+    const info = await probe(ffmpeg, raw);
+    const video = info.video === "h264" ? ["-c:v", "copy"] : ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"];
+    const audio = info.audio === "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"];
+    const converting = info.video !== "h264";
+    onProgress({ stage: converting ? "Converting to H.264" : "Saving", fraction: converting ? 0 : 0.99 });
     try {
-      await runTracked(ffmpeg, ["-y", "-i", raw, ...video, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out], length,
-        (f) => onProgress({ stage: "Converting to H.264", fraction: f }), handle);
+      await runTracked(ffmpeg, ["-y", "-i", raw, ...video, ...audio, "-movflags", "+faststart", out], info.duration,
+        (f) => converting && onProgress({ stage: "Converting to H.264", fraction: f }), handle);
     } catch (e) {
       fs.rmSync(out, { force: true });
       throw e;
@@ -183,4 +225,4 @@ function cancel(handle) {
   handle.child?.kill();
 }
 
-module.exports = { QUALITIES, parseVideoId, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, videoCodec, friendlyError };
+module.exports = { QUALITIES, SITES, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };

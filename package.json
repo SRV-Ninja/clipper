@@ -1,9 +1,9 @@
 {
-  "name": "clipper",
-  "productName": "Clipper",
-  "version": "0.1.0",
-  "description": "Trim a section of an online video and save only that part, in up to 4K.",
-  "author": "Clipper",
+  "name": "srv-studio",
+  "productName": "SRV Studio",
+  "version": "0.2.0",
+  "description": "Download and trim videos from YouTube, Instagram, TikTok, X and Pinterest.",
+  "author": "SRV Studio",
   "private": true,
   "main": "src/main.js",
   "scripts": {
@@ -26,12 +26,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "Clipper-Setup-${version}.exe"
+      "artifactName": "SRV-Studio-Setup-${version}.exe"
     },
     "mac": {
       "target": "dmg",
       "identity": null
-    }
+    },
+    "icon": "src/ui/logo.png"
   },
   "dependencies": {
     "ffmpeg-static": "^5.3.0"
