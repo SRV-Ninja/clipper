@@ -5,6 +5,8 @@ const path = require("node:path");
 const core = require("./core");
 const engine = require("./engine");
 const { createQueue } = require("./queue");
+const images = require("./images");
+const converter = require("./convert");
 
 const UI_DIR = path.join(__dirname, "ui");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
@@ -51,6 +53,11 @@ function serveUi() {
 }
 
 async function runJob(job, onProgress, handle) {
+  if (job.kind === "image") {
+    onProgress({ stage: "Fetching the picture", fraction: 0.3 });
+    return images.saveImage(job.url, outputDir(), handle);
+  }
+  if (job.kind === "convert") return converter.convert({ ffmpeg: engine.ffmpegPath(), src: job.src, target: job.target }, onProgress, handle);
   const ytdlp = engine.enginePath(dataDir());
   if (!job.title) {
     onProgress({ stage: "Looking up the video", fraction: 0 });
@@ -78,7 +85,7 @@ function pushJobs() {
 
 function notifyDone(job) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: "Download done", body: job.title || "Your video is ready." });
+  const n = new Notification({ title: job.kind === "convert" ? "Conversion done" : "Download done", body: job.title || "Your file is ready." });
   n.on("click", () => job.file && shell.showItemInFolder(job.file));
   n.show();
 }
@@ -166,14 +173,61 @@ ipcMain.handle("add", async (_e, items) => {
     }
     queue.add({
       url: link.url, site: link.site, label: link.label, title: item.title ? String(item.title).slice(0, 300) : "",
-      start, end, height, exact: !!item.exact, format: item.format === "original" ? "original" : "h264",
+      kind: "video", start, end, height, exact: !!item.exact, format: ["original", "mp3"].includes(item.format) ? item.format : "h264",
     });
     added++;
   }
   return { added, skipped };
 });
 
-ipcMain.handle("cancel", (_e, id) => queue.cancel(id, core.cancel));
+/** One picture per link: thumbnails, profile pictures, or the main picture of a page. */
+ipcMain.handle("add-images", async (_e, urls) => {
+  const skipped = [];
+  let added = 0;
+  for (const raw of Array.isArray(urls) ? urls.slice(0, 200) : []) {
+    let plan = null;
+    let reason = "";
+    try {
+      plan = images.plan(raw);
+    } catch (e) {
+      reason = e.message;
+    }
+    if (!plan) {
+      skipped.push({ url: String(raw).slice(0, 120), reason: reason || "That isn't a web link." });
+      continue;
+    }
+    queue.add({ kind: "image", url: core.toUrl(raw).href, label: plan.kind, title: plan.name || String(raw).slice(0, 120) });
+    added++;
+  }
+  return { added, skipped };
+});
+
+const describeFiles = (paths) =>
+  (Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && fs.existsSync(p) && fs.statSync(p).isFile()).slice(0, 200).map(converter.describe);
+
+ipcMain.handle("choose-files", async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], title: "Choose files to convert" });
+  return r.canceled ? [] : describeFiles(r.filePaths);
+});
+ipcMain.handle("describe-files", (_e, paths) => describeFiles(paths));
+
+ipcMain.handle("add-convert", (_e, paths, target) => {
+  if (!converter.TARGETS[target]) throw new Error("Unknown format.");
+  let added = 0;
+  for (const f of describeFiles(paths)) {
+    if (f.unsupported || !f.targets.some((t) => t.id === target)) continue;
+    queue.add({ kind: "convert", src: f.path, target, label: `${f.ext} to ${converter.TARGETS[target].label}`, title: f.name });
+    added++;
+  }
+  return { added };
+});
+
+// A job can be stopped two ways: by killing its ffmpeg/yt-dlp process, or by aborting its web request.
+const stop = (handle) => {
+  core.cancel(handle);
+  handle.abort?.();
+};
+ipcMain.handle("cancel", (_e, id) => queue.cancel(id, stop));
 ipcMain.handle("retry", (_e, id) => queue.retry(id));
 ipcMain.handle("remove", (_e, id) => queue.remove(id));
 ipcMain.handle("clear-finished", () => queue.clearFinished());
@@ -189,6 +243,6 @@ ipcMain.handle("open-folder", () => {
 
 app.whenReady().then(createWindow);
 app.on("window-all-closed", () => {
-  queue?.cancelAll(core.cancel);
+  queue?.cancelAll((h) => { core.cancel(h); h.abort?.(); });
   app.quit();
 });

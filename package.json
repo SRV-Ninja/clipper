@@ -1,8 +1,8 @@
 {
   "name": "srv-studio",
   "productName": "SRV Studio",
-  "version": "0.2.0",
-  "description": "Download and trim videos from YouTube, Instagram, TikTok, X and Pinterest.",
+  "version": "0.3.0",
+  "description": "Download and trim videos, save pictures and convert files.",
   "author": "SRV Studio",
   "private": true,
   "main": "src/main.js",

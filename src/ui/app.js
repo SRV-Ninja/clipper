@@ -9,7 +9,7 @@ const el = (tag, cls, text) => {
 
 const state = {
   tab: "new", jobs: [], height: 2160, format: "h264", cut: "exact", qualities: [], sites: [],
-  info: null, start: 0, end: 0, seen: null, toastFile: null,
+  info: null, start: 0, end: 0, seen: null, toastFile: null, files: [], target: null,
 };
 let player = null;
 let previewTimer = null;
@@ -83,6 +83,8 @@ function applyState(s) {
     q.appendChild(b);
   }
   renderNew();
+  renderImages();
+  renderConvert();
   if (s.jobs) setJobs(s.jobs);
 }
 $("s-sim").addEventListener("change", async (e) => applyState(await window.api.set({ simultaneous: Number(e.target.value) })));
@@ -111,7 +113,7 @@ $("s-update").addEventListener("click", async (e) => {
 function setTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", b.dataset.tab === tab);
-  for (const t of ["new", "active", "done"]) show($("tab-" + t), t === tab);
+  for (const t of ["new", "images", "convert", "active", "done"]) show($("tab-" + t), t === tab);
 }
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
@@ -121,7 +123,16 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
 /* ---------- new downloads ---------- */
 function renderNew() {
   const n = links().length;
-  $("download").textContent = n > 1 ? `Download ${n} videos` : "Download";
+  const mp3 = state.format === "mp3";
+  $("download").textContent = n > 1 ? `Download ${n} ${mp3 ? "MP3s" : "videos"}` : mp3 ? "Download MP3" : "Download";
+  $("add-trim").textContent = mp3 ? "Download this section as MP3" : "Download this section";
+  // Quality only applies to picture; an MP3 always takes the best sound available.
+  $("quality").classList.toggle("is-disabled", mp3);
+  $("format-help").textContent = mp3
+    ? "MP3 saves the sound only, at the best quality the site offers."
+    : state.format === "original"
+      ? "Original keeps the site's own video format in an MKV file. Fastest, but not every editor reads it."
+      : "MP4 opens in every editor. Videos in other formats are converted, which adds time.";
   $("download").disabled = n === 0;
   $("trim").disabled = n !== 1;
   $("trim").title = n === 1 ? "" : "Trimming works on one link at a time";
@@ -293,8 +304,113 @@ $("add-trim").addEventListener("click", () => {
   }]);
 });
 
+/* ---------- images ---------- */
+const imageLinks = () => $("image-links").value.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+function renderImages() {
+  const n = imageLinks().length;
+  $("get-images").textContent = n > 1 ? `Save ${n} pictures` : "Save picture";
+  $("get-images").disabled = n === 0;
+}
+$("image-links").addEventListener("input", renderImages);
+$("get-images").addEventListener("click", async () => {
+  const { added, skipped } = await window.api.addImages(imageLinks());
+  $("images-error").textContent = skipped.map((x) => `${x.url}: ${x.reason}`).join("\n");
+  show($("images-error"), skipped.length > 0);
+  if (added) {
+    $("image-links").value = skipped.map((x) => x.url).join("\n");
+    renderImages();
+    setTab("active");
+  }
+});
+
+/* ---------- convert ---------- */
+function addFiles(files) {
+  const have = new Set(state.files.map((f) => f.path));
+  state.files.push(...files.filter((f) => !have.has(f.path)));
+  renderConvert();
+}
+function renderConvert() {
+  const list = $("convert-files");
+  list.textContent = "";
+  for (const f of state.files) {
+    const li = el("li", "item" + (f.unsupported ? " is-off" : ""));
+    const text = el("div", "item-text");
+    text.append(el("strong", null, f.name), el("span", f.unsupported ? "hint is-error" : "hint", f.unsupported || `${f.ext} · ${f.group}`));
+    li.append(text, button("text-btn", "Remove", () => {
+      state.files = state.files.filter((x) => x.path !== f.path);
+      renderConvert();
+    }));
+    list.appendChild(li);
+  }
+  // Offer only the formats every selected file can become.
+  const usable = state.files.filter((f) => !f.unsupported);
+  const common = usable.length ? usable[0].targets.filter((t) => usable.every((f) => f.targets.some((x) => x.id === t.id))) : [];
+  if (!common.some((t) => t.id === state.target)) state.target = common[0] ? common[0].id : null;
+  const seg = $("target");
+  seg.textContent = "";
+  for (const t of common) {
+    const b = el("button", t.id === state.target ? "is-on" : null, t.label);
+    b.type = "button";
+    b.addEventListener("click", () => {
+      state.target = t.id;
+      renderConvert();
+    });
+    seg.appendChild(b);
+  }
+  show($("convert-options"), state.files.length > 0);
+  $("convert-go").disabled = !state.target;
+  $("convert-go").textContent = usable.length > 1 ? `Convert ${usable.length} files` : "Convert";
+  $("target-help").textContent = !usable.length ? ""
+    : !common.length ? "These files have no format in common. Convert pictures, sound and video separately."
+    : (TARGET_HELP[state.target] || "") + " The new file is saved next to the original.";
+}
+const TARGET_HELP = {
+  mp4: "H.264 video that plays and edits everywhere.",
+  mov: "H.264 video in a QuickTime file.",
+  prores: "ProRes 422 for editing. Very large files.",
+  mkv: "Repackages the file without changing its video or sound.",
+  webm: "Small files for the web. Slow to make.",
+  gif: "A silent 480-pixel animation.",
+  mp3: "Sound only.", wav: "Uncompressed sound.", m4a: "Sound only, AAC.",
+  jpg: "Small files, no transparency.", png: "Keeps transparency.", webp: "Small files for the web.",
+};
+$("choose-files").addEventListener("click", async () => addFiles(await window.api.chooseFiles()));
+$("convert-clear").addEventListener("click", () => {
+  state.files = [];
+  renderConvert();
+});
+const drop = $("drop");
+for (const type of ["dragenter", "dragover"])
+  drop.addEventListener(type, (e) => {
+    e.preventDefault();
+    drop.classList.add("is-over");
+  });
+for (const type of ["dragleave", "drop"]) drop.addEventListener(type, () => drop.classList.remove("is-over"));
+drop.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  if (e.dataTransfer.files.length) addFiles(await window.api.describeDropped(e.dataTransfer.files));
+});
+// Dropping a file anywhere else must not make the window navigate to it.
+for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => e.preventDefault());
+$("convert-go").addEventListener("click", async () => {
+  show($("convert-error"), false);
+  try {
+    const { added } = await window.api.addConvert(state.files.filter((f) => !f.unsupported).map((f) => f.path), state.target);
+    if (added) {
+      state.files = [];
+      renderConvert();
+      setTab("active");
+    }
+  } catch (err) {
+    $("convert-error").textContent = err.message;
+    show($("convert-error"), true);
+  }
+});
+
 /* ---------- lists ---------- */
 function describe(job) {
+  if (job.kind === "image" || job.kind === "convert") return job.label;
+  if (job.format === "mp3") return [job.label, job.start != null ? `${formatTime(job.start)} – ${formatTime(job.end)}` : null, "MP3"].filter(Boolean).join(" · ");
   const bits = [job.label];
   if (job.start != null) bits.push(`${formatTime(job.start)} – ${formatTime(job.end)}`);
   bits.push(job.start != null || job.height !== 2160 ? qualityLabel(job.height).replace("Best · ", "") : "Best quality");
@@ -369,6 +485,7 @@ $("clear-done").addEventListener("click", () => window.api.clearFinished());
 /* ---------- "download done" notice ---------- */
 function toast(job) {
   state.toastFile = job.file;
+  $("toast-title").textContent = job.kind === "convert" ? "Conversion done" : "Download done";
   $("toast-name").textContent = fileName(job.file) || job.title;
   show($("toast"), true);
   clearTimeout(toastTimer);

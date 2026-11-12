@@ -1,12 +1,16 @@
 # SRV Studio
 
-Internal desktop app for downloading and trimming videos from YouTube, Instagram, TikTok, X and Pinterest.
+Internal desktop app for downloading and trimming videos from YouTube, Instagram, TikTok, X, Facebook and Pinterest,
+saving pictures, and converting files.
 Runs on Windows and macOS. Everything happens on the editor's own computer.
 
 - Paste one link or many; several download at the same time
 - Trim an exact section of a single video (with a preview player for YouTube)
-- Up to 4K, saved as MP4 (H.264) or in the site's original format
-- Tabs for what is downloading and what is done, with "Show in folder"
+- Up to 4K, saved as MP4 (H.264), in the site's original format, or as an MP3 of the sound
+- Images tab: YouTube thumbnails, YouTube channel and Instagram profile pictures, and pictures from Google Images,
+  Instagram posts, Pinterest pins or any picture link
+- Convert tab: turn files on the computer into MP4, MOV, ProRes, MKV, WebM, GIF, MP3, WAV, M4A, JPG, PNG or WebP
+- Tabs for what is in progress and what is done, with "Show in folder"
 - Four skins, switchable in Settings
 
 ## Run it on your computer
@@ -25,7 +29,7 @@ On first launch the app downloads its download engine (yt-dlp) into its own data
 
 ## Release a new Windows installer
 
-Push a tag that starts with `v` (for example `v0.2.0`). GitHub builds the installer and attaches it to a
+Push a tag that starts with `v` (for example `v0.3.0`). GitHub builds the installer and attaches it to a
 release on the repository's Releases page. The installer is not code-signed, so Windows SmartScreen shows a
 warning the first time: choose **More info → Run anyway**.
 
@@ -41,6 +45,8 @@ warning the first time: choose **More info → Run anyway**.
 | --- | --- |
 | `src/core.js` | Link recognition, yt-dlp and ffmpeg calls, file naming |
 | `src/queue.js` | Simultaneous downloads and the finished-downloads history |
+| `src/images.js` | Finds and saves the picture for a link |
+| `src/convert.js` | File conversion presets |
 | `src/engine.js` | Downloads and updates yt-dlp; locates the bundled ffmpeg |
 | `src/main.js` | App window, settings, and the bridge between interface and core |
 | `src/ui/` | The interface and skins |

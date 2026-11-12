@@ -10,6 +10,7 @@ const SITES = [
   { site: "instagram", label: "Instagram", test: (h) => /(^|\.)instagram\.com$/.test(h) },
   { site: "tiktok", label: "TikTok", test: (h) => /(^|\.)tiktok\.com$/.test(h) },
   { site: "x", label: "X", test: (h) => /(^|\.)(twitter|x)\.com$/.test(h) },
+  { site: "facebook", label: "Facebook", test: (h) => h === "fb.watch" || /(^|\.)(facebook|fb)\.com$/.test(h) },
   { site: "pinterest", label: "Pinterest", test: (h) => h === "pin.it" || /(^|\.)pinterest\.[a-z.]{2,6}$/.test(h) },
 ];
 
@@ -65,6 +66,7 @@ function friendlyError(raw) {
   if (s.includes("video unavailable") || s.includes("is not available") || s.includes("has been removed")) return "That video is unavailable.";
   if (s.includes("sign in to confirm") || s.includes("http error 429")) return "The site is rate-limiting this connection. Wait a few minutes and try again.";
   if (s.includes("requested format is not available")) return "That quality isn't available for this video.";
+  if (s.includes("no sound")) return "That video has no sound to save as MP3.";
   if (s.includes("no video") || s.includes("unsupported url")) return "No video was found at that link.";
   if (s.includes("enoent")) return "The download engine is missing. Use Settings → Update engine.";
   if (s.includes("unable to download") || s.includes("getaddrinfo") || s.includes("timed out")) return "Couldn't reach the site. Check the internet connection.";
@@ -116,11 +118,11 @@ function freePath(dir, base, ext) {
   return file;
 }
 
-/** `start`/`end` are optional: without them the whole video is downloaded. */
-function ytdlpArgs({ url, start, end, height, exact, ffmpeg, out, extra = [] }) {
+/** `start`/`end` are optional: without them the whole video is downloaded. `audioOnly` fetches just the best sound. */
+function ytdlpArgs({ url, start, end, height, exact, ffmpeg, out, extra = [], audioOnly = false }) {
   const section = start != null && end != null;
   return [
-    "-f", `bv*[height<=${height}]+ba/b[height<=${height}]/b`,
+    "-f", audioOnly ? "ba/b" : `bv*[height<=${height}]+ba/b[height<=${height}]/b`,
     ...(section ? ["--download-sections", `*${start}-${end}`] : []),
     ...(section && exact ? ["--force-keyframes-at-cuts"] : []),
     "--merge-output-format", "mkv",
@@ -176,21 +178,41 @@ const videoCodec = (ffmpeg, file) => probe(ffmpeg, file).then((p) => p.video);
  * Downloads one video (or one section of it) and leaves a single file in `dir`.
  * format "h264": MP4 with H.264 + AAC, which every editor opens (re-encodes only what isn't already that).
  * format "original": whatever the site serves, in an MKV, untouched.
+ * format "mp3": sound only, at the best quality the site offers.
  */
 async function makeClip(opts, onProgress, handle = {}) {
   const { ytdlp, ffmpeg, url, title, start, end, height, exact, format, dir, extra } = opts;
   const section = start != null && end != null;
   fs.mkdirSync(dir, { recursive: true });
-  const base = section ? `${safeName(title)} [${stamp(start)}-${stamp(end)}] ${height}p` : safeName(title);
+  const mp3 = format === "mp3";
+  const range = section ? ` [${stamp(start)}-${stamp(end)}]` : "";
+  const base = safeName(title) + range + (section && !mp3 ? ` ${height}p` : "");
   const raw = freePath(dir, `${base}.download`, "mkv");
   const cleanup = () => fs.rmSync(raw, { force: true });
   const stage = section && exact ? "Downloading and cutting" : "Downloading";
 
   try {
     onProgress({ stage, fraction: 0 });
-    await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra }), section ? end - start : 0,
+    await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra, audioOnly: mp3 }), section ? end - start : 0,
       (f) => onProgress({ stage, fraction: f }), handle);
     if (!fs.existsSync(raw)) throw Object.assign(new Error("no file"), { tail: "No video was found at that link." });
+
+    if (mp3) {
+      const out = freePath(dir, base, "mp3");
+      const { audio, duration } = await probe(ffmpeg, raw);
+      if (!audio) throw Object.assign(new Error("no audio"), { tail: "That video has no sound to save as MP3." });
+      onProgress({ stage: "Making the MP3", fraction: 0 });
+      try {
+        // -q:a 0 is the highest-quality variable bitrate the MP3 encoder offers.
+        await runTracked(ffmpeg, ["-y", "-i", raw, "-vn", "-c:a", "libmp3lame", "-q:a", "0", out], duration,
+          (f) => onProgress({ stage: "Making the MP3", fraction: f }), handle);
+      } catch (e) {
+        fs.rmSync(out, { force: true });
+        throw e;
+      }
+      cleanup();
+      return out;
+    }
 
     if (format === "original") {
       const out = freePath(dir, base, "mkv");
@@ -225,4 +247,4 @@ function cancel(handle) {
   handle.child?.kill();
 }
 
-module.exports = { QUALITIES, SITES, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };
+module.exports = { QUALITIES, SITES, toUrl, runTracked, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };

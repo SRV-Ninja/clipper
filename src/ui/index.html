@@ -10,8 +10,10 @@
     <header class="top">
       <span class="brand"><img src="logo.png" alt="" width="26" height="26" />SRV STUDIO</span>
       <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="new" aria-selected="true">New</button>
-        <button role="tab" data-tab="active" aria-selected="false">Downloading <span class="count" id="n-active"></span></button>
+        <button role="tab" data-tab="new" aria-selected="true">Videos</button>
+        <button role="tab" data-tab="images" aria-selected="false">Images</button>
+        <button role="tab" data-tab="convert" aria-selected="false">Convert</button>
+        <button role="tab" data-tab="active" aria-selected="false">In progress <span class="count" id="n-active"></span></button>
         <button role="tab" data-tab="done" aria-selected="false">Done <span class="count" id="n-done"></span></button>
       </nav>
       <button class="text-btn" id="open-settings">Settings</button>
@@ -35,9 +37,11 @@
             <div class="seg" id="format">
               <button type="button" data-v="h264">MP4</button>
               <button type="button" data-v="original">Original</button>
+              <button type="button" data-v="mp3">MP3</button>
             </div>
           </div>
         </div>
+        <p class="hint" id="format-help"></p>
 
         <div class="actions">
           <button class="btn btn-primary" id="download"></button>
@@ -91,9 +95,41 @@
         </section>
       </section>
 
+      <section id="tab-images" role="tabpanel" hidden>
+        <label class="field-label" for="image-links">Links</label>
+        <textarea id="image-links" rows="4" placeholder="Paste one or more links, one per line" spellcheck="false"></textarea>
+        <ul class="guide">
+          <li><strong>YouTube video</strong> saves its thumbnail at the largest size available.</li>
+          <li><strong>YouTube channel or Instagram profile</strong> saves the profile picture.</li>
+          <li><strong>Google Images, Instagram post, Pinterest pin or any picture link</strong> saves the picture.</li>
+        </ul>
+        <div class="actions">
+          <button class="btn btn-primary" id="get-images"></button>
+        </div>
+        <p class="error" id="images-error" hidden></p>
+      </section>
+
+      <section id="tab-convert" role="tabpanel" hidden>
+        <div class="drop" id="drop">
+          <p>Drop video, sound or picture files here</p>
+          <button class="btn btn-ghost" id="choose-files">Choose files</button>
+        </div>
+        <ul class="list" id="convert-files"></ul>
+        <div id="convert-options" hidden>
+          <span class="field-label">Convert to</span>
+          <div class="seg" id="target"></div>
+          <p class="hint" id="target-help"></p>
+          <div class="actions">
+            <button class="btn btn-primary" id="convert-go"></button>
+            <button class="btn btn-ghost" id="convert-clear">Clear</button>
+          </div>
+        </div>
+        <p class="error" id="convert-error" hidden></p>
+      </section>
+
       <section id="tab-active" role="tabpanel" hidden>
         <ul class="list" id="list-active"></ul>
-        <p class="empty" id="empty-active">Nothing is downloading. Add links in New.</p>
+        <p class="empty" id="empty-active">Nothing in progress. Add links in Videos or Images, or files in Convert.</p>
       </section>
 
       <section id="tab-done" role="tabpanel" hidden>
@@ -102,13 +138,13 @@
           <button class="text-btn" id="clear-done">Clear list</button>
         </div>
         <ul class="list" id="list-done"></ul>
-        <p class="empty" id="empty-done">Finished downloads appear here.</p>
+        <p class="empty" id="empty-done">Finished downloads and conversions appear here.</p>
       </section>
     </main>
 
     <div class="toast" id="toast" role="status" hidden>
       <div>
-        <strong>Download done</strong>
+        <strong id="toast-title">Download done</strong>
         <span id="toast-name"></span>
       </div>
       <button class="btn btn-primary btn-sm" id="toast-show">Show in folder</button>
