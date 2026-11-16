@@ -190,7 +190,11 @@ const ffmpeg = require("ffmpeg-static");
   assert.ok(/Style: Cap,Test Font,\d+,[^\n]*,3,18,0,2,/.test(text("bar")), "bar style draws a solid box");
   assert.ok(text("signal", { position: "top" }).includes("\\an8\\pos(540,330)"));
   assert.ok(caps.buildAss({ words: said, start: 0, end: 20, title: "", style: caps.PRESETS[0], fontName: "X", italic: false, layout: "split" }).includes("\\an5\\pos(540,960)"), "split screen puts captions on the seam");
-  assert.equal(fonts.readFamilyName("/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"), "Inter ExtraBold");
+  // Reads the name stored inside a font file. Uses a font this computer already has, where there is one.
+  const interFile = "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf";
+  if (fs.existsSync(interFile)) assert.equal(fonts.readFamilyName(interFile), "Inter ExtraBold");
+  const systemFont = shorts.captionFont();
+  if (systemFont.file) assert.ok(fonts.readFamilyName(systemFont.file).length > 2);
 
   // Reframing: plans for a face that moves, two faces, a small corner camera, and no face.
   const face = (x, y = 0.4, size = 0.3) => [{ x, y, size, score: 50 }];

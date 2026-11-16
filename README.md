@@ -33,11 +33,25 @@ npm start
 
 On first launch the app downloads its download engine (yt-dlp) into its own data folder. ffmpeg is bundled.
 
-## Release a new Windows installer
+## Release new installers
 
-Push a tag that starts with `v` (for example `v0.5.0`). GitHub builds the installer and attaches it to a
-release on the repository's Releases page. The installer is not code-signed, so Windows SmartScreen shows a
-warning the first time: choose **More info → Run anyway**.
+Push a tag that starts with `v` (for example `v0.5.1`). GitHub builds the Windows installer and the Mac disk
+images and attaches them to a release on the repository's Releases page:
+
+- `SRV-Studio-Setup-<version>.exe` for Windows
+- `SRV-Studio-<version>-arm64.dmg` for Macs with Apple Silicon (M1 and later)
+- `SRV-Studio-<version>-x64.dmg` for Intel Macs
+
+Neither is signed with a paid certificate.
+
+- **Windows** shows a SmartScreen warning the first time: choose **More info → Run anyway**.
+- **macOS** refuses to open the app the first time. Drag it to Applications, try to open it once, then go to
+  **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. If macOS says the app is
+  damaged, run this once in Terminal and open it again:
+
+  ```bash
+  xattr -cr "/Applications/SRV Studio.app"
+  ```
 
 ## Settings worth knowing
 

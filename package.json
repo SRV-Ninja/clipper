@@ -1,7 +1,7 @@
 {
   "name": "srv-studio",
   "productName": "SRV Studio",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Download and trim videos, make shorts from long recordings, save pictures and convert files.",
   "author": "SRV Studio",
   "private": true,
@@ -30,7 +30,9 @@
     },
     "mac": {
       "target": "dmg",
-      "identity": null
+      "identity": "-",
+      "category": "public.app-category.video",
+      "artifactName": "SRV-Studio-${version}-${arch}.dmg"
     },
     "icon": "src/ui/logo.png"
   },
