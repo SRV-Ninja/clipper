@@ -1,0 +1,61 @@
+name: Build Research installers
+on:
+  workflow_dispatch:
+  push:
+    tags: ["research-v*"]
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: research
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Check links and spreadsheet output
+        run: npm test
+      - name: Build for Apple Silicon Macs
+        run: npx electron-builder --mac dmg --arm64 --publish never
+      - name: Build for Intel Macs
+        run: npx electron-builder --mac dmg --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SRV-Studio-Research-Mac
+          path: research/dist/*.dmg
+      - name: Attach disk images to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Whichever job gets there first creates the release; the other adds its files to it.
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "SRV Studio Research ${GITHUB_REF_NAME#research-v}" --notes "Mac: download the .dmg (arm64 for Apple Silicon, x64 for Intel). Windows: download the .exe." \
+            || gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: research
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx electron-builder --win --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SRV-Studio-Research-Windows
+          path: research/dist/*.exe
+      - name: Attach installer to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.exe --title "SRV Studio Research ${GITHUB_REF_NAME#research-v}" --notes "Mac: download the .dmg (arm64 for Apple Silicon, x64 for Intel). Windows: download the .exe." \
+            || gh release upload "$GITHUB_REF_NAME" dist/*.exe --clobber

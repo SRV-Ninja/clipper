@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SRV Studio Research</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <span class="brand"><img src="logo.png" alt="" width="26" height="26" />SRV STUDIO <span class="sub">RESEARCH</span></span>
+      <span class="row">
+        <span class="hint">Open browser:</span>
+        <button class="text-btn" data-site="etsy">Etsy</button>
+        <button class="text-btn" data-site="amazon">Amazon</button>
+      </span>
+    </header>
+
+    <main>
+      <p class="notice" id="waiting" hidden><span id="waiting-text"></span> <button class="text-btn" id="skip-wait">Skip this listing</button></p>
+
+      <label class="field-label" for="links">Listing links</label>
+      <textarea id="links" rows="4" placeholder="Paste Etsy or Amazon listing links, one per line" spellcheck="false" autofocus></textarea>
+      <div class="row add-row">
+        <button class="btn btn-ghost" id="add">Add to list</button>
+        <p class="error" id="add-error" hidden></p>
+      </div>
+
+      <section class="grid">
+        <div class="field wide">
+          <span class="field-label">Save to</span>
+          <p class="dest"><span id="folder"></span> <button class="text-btn" id="choose-folder">Change</button> <button class="text-btn" id="open-folder">Open</button></p>
+          <p class="hint">Each listing gets its own folder with pictures, videos, a summary, the full data and a reviews spreadsheet. A <code>_summary.csv</code> here compares every saved listing.</p>
+        </div>
+        <div class="field"><span class="field-label">Reviews per listing</span><div class="seg" id="reviews"></div></div>
+        <div class="field"><span class="field-label">Troubleshooting</span><label class="check"><input type="checkbox" id="save-page" /> Also save a copy of the page</label></div>
+      </section>
+
+      <section class="run">
+        <div class="row">
+          <button class="btn btn-primary" id="start">Save listings</button>
+          <button class="btn btn-ghost" id="stop" hidden>Stop</button>
+          <span class="hint" id="progress" role="status"></span>
+          <span class="spacer"></span>
+          <button class="text-btn" id="clear" hidden>Clear list</button>
+        </div>
+        <p class="error" id="error" hidden></p>
+      </section>
+
+      <ul class="list" id="list"></ul>
+      <p class="empty" id="empty">Paste links above and add them to the list.</p>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "name": "srv-studio-research",
+  "productName": "SRV Studio Research",
+  "version": "0.1.0",
+  "description": "Saves the pictures, videos, price, description and reviews of Etsy and Amazon listings into folders.",
+  "author": "SRV Studio",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/collect.test.js"
+  },
+  "repository": "github:SRV-Ninja/clipper",
+  "build": {
+    "appId": "com.srvstudio.research",
+    "files": [
+      "src/**/*"
+    ],
+    "icon": "src/ui/logo.png",
+    "mac": {
+      "target": "dmg",
+      "identity": "-",
+      "category": "public.app-category.business",
+      "artifactName": "SRV-Studio-Research-${version}-${arch}.dmg"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "SRV-Studio-Research-Setup-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.3.3",
+    "electron-builder": "^26.18.0"
+  }
+}
