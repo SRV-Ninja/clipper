@@ -21,7 +21,7 @@ async function download(dataDir) {
   if (!asset) throw new Error(`Unsupported system: ${process.platform}`);
   const target = enginePath(dataDir);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  const res = await fetch(RELEASE + asset, { redirect: "follow" });
+  const res = await fetch(RELEASE + asset, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`Couldn't download the engine (HTTP ${res.status}).`);
   const tmp = target + ".new";
   fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
@@ -43,9 +43,21 @@ async function ensure(dataDir) {
   return version(dataDir);
 }
 
+/**
+ * Video sites change often and an engine a few weeks old starts failing in odd ways (sound without
+ * picture, for example), so a copy older than `days` is replaced. Problems here are not reported:
+ * the existing engine keeps working until the next try.
+ */
+async function refreshIfStale(dataDir, days = 3) {
+  try {
+    const age = Date.now() - fs.statSync(enginePath(dataDir)).mtimeMs;
+    if (age > days * 86400_000) await download(dataDir);
+  } catch {}
+}
+
 async function update(dataDir) {
   await download(dataDir);
   return version(dataDir);
 }
 
-module.exports = { enginePath, ffmpegPath, ensure, update, version };
+module.exports = { enginePath, ffmpegPath, ensure, update, version, refreshIfStale };

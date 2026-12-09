@@ -6,6 +6,8 @@ Runs on Windows and macOS. Everything happens on the editor's own computer.
 
 - Paste one link or many; several download at the same time
 - Trim an exact section of a single video (with a preview player for YouTube)
+  - A trimmed section can be saved as a vertical 9:16 video: framed on whoever is speaking, as a split screen
+    of two people, or cropped to the centre
 - Up to 4K, saved as MP4 (H.264), in the site's original format, or as an MP3 of the sound
 - Shorts tab: paste a link to a full podcast or interview (or choose a file) and get several captioned
   9:16 clips, plus a captions.txt of titles and post text and a transcript
@@ -35,7 +37,7 @@ On first launch the app downloads its download engine (yt-dlp) into its own data
 
 ## Release new installers
 
-Push a tag that starts with `v` (for example `v0.5.1`). GitHub builds the Windows installer and the Mac disk
+Push a tag that starts with `v` (for example `v0.6.0`). GitHub builds the Windows installer and the Mac disk
 images and attaches them to a release on the repository's Releases page:
 
 - `SRV-Studio-Setup-<version>.exe` for Windows
@@ -70,7 +72,9 @@ Neither is signed with a paid certificate.
 | `src/shorts.js` | Transcribes a long recording, picks passages, renders captioned vertical clips |
 | `src/captions.js` | Caption presets and the styling engine that writes the subtitle file |
 | `src/fonts.js` | Caption font list; downloads each font from Google Fonts on first use |
+| `src/vertical.js` | Turns a trimmed clip into a framed 1080x1920 video |
 | `src/reframe.js` | Face finding and the crop plans for Follow speaker, Split screen and Gameplay |
+| `src/models/facefinder` | The face-finding model, from the pico project by Nenad Markus (MIT licence) |
 | `src/images.js` | Finds and saves the picture for a link |
 | `src/convert.js` | File conversion presets |
 | `src/engine.js` | Downloads and updates yt-dlp; locates the bundled ffmpeg |

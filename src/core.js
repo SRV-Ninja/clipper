@@ -134,6 +134,8 @@ function ytdlpArgs({ url, start, end, height, exact, ffmpeg, out, extra = [], au
   ];
 }
 
+const SOUND_ONLY = "Only the sound could be downloaded, not the picture. Update the engine in Settings and try again.";
+
 /** Runs a process, reporting ffmpeg/yt-dlp progress as a 0..1 fraction (of `length` seconds when known). */
 function runTracked(cmd, args, length, onProgress, handle, cwd) {
   return new Promise((resolve, reject) => {
@@ -184,7 +186,7 @@ const videoCodec = (ffmpeg, file) => probe(ffmpeg, file).then((p) => p.video);
  * format "mp3": sound only, at the best quality the site offers.
  */
 async function makeClip(opts, onProgress, handle = {}) {
-  const { ytdlp, ffmpeg, url, title, start, end, height, exact, format, dir, extra } = opts;
+  const { ytdlp, ffmpeg, url, title, start, end, height, exact, format, dir, extra, vertical } = opts;
   const section = start != null && end != null;
   fs.mkdirSync(dir, { recursive: true });
   const mp3 = format === "mp3";
@@ -199,6 +201,9 @@ async function makeClip(opts, onProgress, handle = {}) {
     await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra, audioOnly: mp3 }), section ? end - start : 0,
       (f) => onProgress({ stage, fraction: f }), handle);
     if (!fs.existsSync(raw)) throw Object.assign(new Error("no file"), { tail: "No video was found at that link." });
+    // An engine that has fallen behind a site's changes can be handed the sound without the picture.
+    // Saving that as a "video" would be wrong, so it is reported instead.
+    if (!mp3 && !(await probe(ffmpeg, raw)).video) throw Object.assign(new Error(SOUND_ONLY), { soundOnly: true });
 
     if (mp3) {
       const out = freePath(dir, base, "mp3");
@@ -213,6 +218,15 @@ async function makeClip(opts, onProgress, handle = {}) {
         fs.rmSync(out, { force: true });
         throw e;
       }
+      cleanup();
+      return out;
+    }
+
+    if (vertical && !mp3) {
+      // A vertical version, framed on the people in the clip. Always an MP4, whatever the File setting.
+      const out = freePath(dir, `${base} vertical`, "mp4");
+      const r = await require("./vertical").reframeFile({ ffmpeg, src: raw, out, mode: vertical }, onProgress, handle);
+      if (r.note) onProgress({ stage: "Saving", fraction: 0.99, note: r.note });
       cleanup();
       return out;
     }
@@ -240,7 +254,7 @@ async function makeClip(opts, onProgress, handle = {}) {
     return out;
   } catch (e) {
     cleanup();
-    if (e.cancelled) throw e;
+    if (e.cancelled || e.soundOnly) throw e;
     throw new Error(friendlyError(e.tail || e.message));
   }
 }

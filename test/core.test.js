@@ -13,6 +13,7 @@ const shorts = require("../src/shorts");
 const caps = require("../src/captions");
 const fonts = require("../src/fonts");
 const reframe = require("../src/reframe");
+const vertical = require("../src/vertical");
 const http = require("node:http");
 const ffmpeg = require("ffmpeg-static");
 
@@ -86,6 +87,16 @@ const ffmpeg = require("ffmpeg-static");
   assert.deepEqual(await core.probe(ffmpeg, mp3).then((p) => [p.video, p.audio]), [null, "mp3"]);
   const mp3cut = await core.makeClip({ ...base, start: 5, end: 8, format: "mp3" }, () => {});
   assert.equal(path.basename(mp3cut), "Test clip [00.00.05-00.00.08].mp3");
+
+  // A site that hands over the sound without the picture: never saved as a video, but fine as an MP3.
+  const soundOnly = path.join(dir, "sound-only.mkv");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine", "-t", "3", "-c:a", "libopus", soundOnly]);
+  process.env.FAKE_SRC = soundOnly;
+  const filesBefore = fs.readdirSync(base.dir).length;
+  for (const format of ["h264", "original"])
+    await assert.rejects(core.makeClip({ ...base, title: "Sound only", format }, () => {}), (e) => e.soundOnly === true && /Only the sound could be downloaded/.test(e.message));
+  assert.equal(fs.readdirSync(base.dir).length, filesBefore, "nothing is saved when only sound arrives");
+  assert.equal(path.extname(await core.makeClip({ ...base, title: "Sound only", format: "mp3" }, () => {})), ".mp3");
 
   process.env.FAKE_SRC = "FAIL";
   await assert.rejects(core.makeClip({ ...base, format: "h264" }, () => {}), /wants a login/);
@@ -208,6 +219,15 @@ const ffmpeg = require("ffmpeg-static");
   const split = reframe.planSplit(pair, 1280, 720);
   assert.ok(/^crop=\d+:\d+:\d+:\d+$/.test(split.top) && Number(split.top.split(":")[2]) < Number(split.bottom.split(":")[2]), "left speaker on top, right speaker below");
   assert.equal(reframe.planSplit(moving.slice(0, 20), 1280, 720), null, "one person is not a split screen");
+  // Active speaker: two people, the left one talking first, then the right one.
+  const talking = Array.from({ length: 72 }, (_, i) => ({ t: i / 6, faces: [{ x: 0.22, y: 0.4, size: 0.3, score: 50, motion: i < 36 ? 20 : 0 }, { x: 0.78, y: 0.4, size: 0.3, score: 50, motion: i < 36 ? 0 : 20 }] }));
+  const speaker = reframe.planSpeaker(talking, 1280, 720);
+  assert.deepEqual([speaker.people, speaker.moves, speaker.startX], [2, 1, 79]);
+  assert.ok(Math.abs(speaker.cuts[0] - 6) < 1, `the cut lands close to the change of speaker, got ${speaker.cuts[0]}`);
+  assert.ok(speaker.filter.includes("/0.1\\,0\\,1)"), "a change of speaker is a quick cut, not a slow pan");
+  assert.equal(reframe.planSpeaker(talking.map((s) => ({ ...s, faces: s.faces.map((f) => ({ ...f, motion: 0 })) })), 1280, 720).moves, 0, "nobody talking means the frame stays put");
+  assert.equal(reframe.planSpeaker(moving, 1280, 720), null, "one person is handled by following them instead");
+
   const cam = reframe.planGameplay(moving.map((s) => ({ t: s.t, faces: face(0.1, 0.8, 0.07) })), 1280, 720);
   assert.ok(cam.bottom === "crop=608:720:336:0" && Number(cam.top.split(":")[2]) < 200);
   assert.equal(reframe.planGameplay(moving.map((s) => ({ ...s, faces: [] })), 1280, 720), null);
@@ -231,10 +251,26 @@ const ffmpeg = require("ffmpeg-static");
   const noFace = await shorts.makeShorts({ ...job, layout: "speaker", count: 1, dataDir: path.join(dir, "appdata") }, () => {}, {}, { transcribe: async () => said });
   assert.match(fs.readFileSync(path.join(noFace, "captions.txt"), "utf8"), /No face could be found for the Follow speaker format/);
   assert.deepEqual(fs.readdirSync(noFace).filter((f) => f.startsWith("_") || f === "models"), [], "working files are cleaned up");
+  assert.equal(await reframe.ensureModel(), reframe.MODEL_FILE, "the face-finding model ships inside the app and matches its fingerprint");
   fs.rmSync(noFace, { recursive: true, force: true });
   await assert.rejects(shorts.makeShorts({ ...job, keys: {} }, () => {}), /transcription key/);
   await assert.rejects(shorts.makeShorts({ ...job, file: h264 }, () => {}, {}, { transcribe: async () => said }), /under a minute/);
   assert.equal(fs.readdirSync(shortsDir).length, 2, "failed runs leave no folder behind");
+
+  // Vertical trims: 1080x1920 whatever the source, falling back to a centre crop when no face is found.
+  const tall = path.join(dir, "tall.mp4");
+  const r1 = await vertical.reframeFile({ ffmpeg, src: h264, out: tall, mode: "speaker" }, () => {});
+  assert.deepEqual([r1.used, (await core.probe(ffmpeg, tall)).width, (await core.probe(ffmpeg, tall)).height], ["fill", 1080, 1920]);
+  assert.match(r1.note, /No face was found/);
+  assert.equal((await vertical.reframeFile({ ffmpeg, src: h264, out: tall, mode: "fill" }, () => {})).note, "");
+  await assert.rejects(vertical.reframeFile({ ffmpeg, src: soundOnly, out: tall, mode: "speaker" }, () => {}), /no picture to reframe/);
+  // …and through the download path: a trimmed, vertical file with its own name, plus a note about the fallback.
+  process.env.FAKE_SRC = h264;
+  const notes = [];
+  const vfile = await core.makeClip({ ...base, start: 5, end: 8, format: "h264", vertical: "split" }, (p) => p.note && notes.push(p.note));
+  assert.equal(path.basename(vfile), "Test clip [00.00.05-00.00.08] 1080p vertical.mp4");
+  assert.deepEqual([(await core.probe(ffmpeg, vfile)).width, (await core.probe(ffmpeg, vfile)).height, notes.length], [1080, 1920, 1]);
+  assert.equal(path.extname(await core.makeClip({ ...base, start: 5, end: 8, format: "mp3", vertical: "speaker" }, () => {})), ".mp3", "MP3 ignores the shape setting");
 
   // Queue: runs up to the limit at once, the rest wait; failures and cancels are reported; history survives a restart.
   const historyFile = path.join(dir, "history.json");

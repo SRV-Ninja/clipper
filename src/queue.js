@@ -41,6 +41,7 @@ function createQueue({ runJob, getLimit, onChange, onDone, historyFile }) {
     runJob(job, (p) => {
       if (job.status !== "running") return;
       Object.assign(job, { stage: p.stage, fraction: p.fraction });
+      if (p.note) job.note = p.note;
       changed();
     }, handle)
       .then((file) => {

@@ -287,7 +287,7 @@ async function makeShorts(opts, onProgress, handle = {}, deps = {}) {
     if (font.file) fs.copyFileSync(font.file, path.join(fontsDir, path.basename(font.file)));
 
     const needsFaces = !!info.video && ["speaker", "split", "gameplay"].includes(layout);
-    const modelFile = needsFaces ? await reframe.ensureModel(dataDir || out, controller.signal) : null;
+    const modelFile = needsFaces ? await reframe.ensureModel() : null;
     const notes = [];
     let fellBack = 0;
     for (let i = 0; i < picks.length; i++) {
@@ -309,9 +309,9 @@ async function makeShorts(opts, onProgress, handle = {}, deps = {}) {
         (f) => onProgress({ stage, fraction: at(0.1 + f * 0.9) }), handle);
       notes.push(`${outName}\n${clock(p.start)} – ${clock(p.end)} of the recording${p.caption ? `\n\n${p.caption}` : ""}`);
     }
-    if (modelFile && !dataDir) fs.rmSync(path.join(out, "models"), { recursive: true, force: true });
 
     const remarks = [
+      url && !info.video ? "Only the sound of this recording could be downloaded, not the picture, so the clips show a waveform. Update the engine in Settings and run it again to get the picture." : "",
       usedModel ? "" : `The clips were taken at even intervals${modelError ? ` because clip picking failed (${modelError})` : " because no clip-picking key is set in Settings"}.`,
       fellBack ? `${fellBack === picks.length ? "No" : "In some clips no"} face could be found for the ${FORMATS[layout]} format, so a simpler framing was used${fellBack === picks.length ? "" : " for those"}.` : "",
       fontNote,

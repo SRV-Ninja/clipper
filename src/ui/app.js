@@ -8,7 +8,7 @@ const el = (tag, cls, text) => {
 };
 
 const state = {
-  tab: "new", jobs: [], height: 2160, format: "h264", cut: "exact", qualities: [], sites: [],
+  tab: "new", jobs: [], height: 2160, format: "h264", cut: "exact", shape: "original", framing: "speaker", qualities: [], sites: [],
   info: null, start: 0, end: 0, seen: null, toastFile: null, files: [], target: null,
   shorts: { count: 0, length: "medium", layout: "fit", captions: "on", file: null }, cap: null, style: null, hasTranscriptionKey: false,
 };
@@ -151,14 +151,22 @@ function renderNew() {
   $("download").disabled = n === 0;
   $("trim").disabled = n !== 1;
   $("trim").title = n === 1 ? "" : "Trimming works on one link at a time";
-  for (const [group, key] of [["quality", "height"], ["format", "format"], ["cut", "cut"]])
+  for (const [group, key] of [["quality", "height"], ["format", "format"], ["cut", "cut"], ["shape", "shape"], ["framing", "framing"]])
     $(group).querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", String(b.dataset.v) === String(state[key])));
+  // Reframing needs a picture, so it isn't offered for MP3.
+  const tall = state.shape === "vertical" && !mp3;
+  show($("shape-block"), !mp3);
+  show($("framing"), tall);
+  $("shape-help").textContent = !tall ? "Original keeps the video's own shape."
+    : state.framing === "speaker" ? "Keeps the person who is talking in the frame and cuts across when the speaker changes. With one person in view, it follows them. Takes extra time to analyse the clip."
+    : state.framing === "split" ? "Stacks the person on the left above the person on the right, so speaker and listener are both in view. Needs two people side by side in the shot."
+    : "Crops to the middle of the picture without looking for people.";
   $("cut-help").textContent = state.cut === "exact"
     ? "Starts and ends on the frame you picked. Re-encodes, so 4K takes a while."
     : "No re-encoding, but snaps to the nearest keyframe and can be a few seconds off.";
 }
 $("links").addEventListener("input", renderNew);
-for (const [group, key, num] of [["quality", "height", true], ["format", "format"], ["cut", "cut"]]) {
+for (const [group, key, num] of [["quality", "height", true], ["format", "format"], ["cut", "cut"], ["shape", "shape"], ["framing", "framing"]]) {
   $(group).addEventListener("click", (e) => {
     const v = e.target.dataset && e.target.dataset.v;
     if (!v) return;
@@ -316,6 +324,7 @@ $("add-trim").addEventListener("click", () => {
   submit([{
     url: state.info.url, title: state.info.title, start: state.start, end: state.end,
     height: state.height, format: state.format, exact: state.cut === "exact",
+    vertical: state.shape === "vertical" && state.format !== "mp3" ? state.framing : null,
   }]);
 });
 
@@ -636,6 +645,7 @@ function describe(job) {
   if (job.format === "mp3") return [job.label, job.start != null ? `${formatTime(job.start)} – ${formatTime(job.end)}` : null, "MP3"].filter(Boolean).join(" · ");
   const bits = [job.label];
   if (job.start != null) bits.push(`${formatTime(job.start)} – ${formatTime(job.end)}`);
+  if (job.vertical) bits.push(`Vertical · ${{ speaker: "Speaker", split: "Split screen", fill: "Centre" }[job.vertical]}`);
   bits.push(job.start != null || job.height !== 2160 ? qualityLabel(job.height).replace("Best · ", "") : "Best quality");
   return bits.join(" · ");
 }
@@ -675,6 +685,7 @@ function renderLists() {
     const text = el("div", "item-text");
     if (j.status === "done") {
       text.append(el("strong", null, fileName(j.file) || j.title), el("span", "hint", describe(j)));
+      if (j.note) text.append(el("span", "hint", j.note));
       li.append(text,
         button("btn btn-primary btn-sm", "Show in folder", () => window.api.reveal(j.file)),
         button("text-btn", "Open", () => window.api.openFile(j.file)),

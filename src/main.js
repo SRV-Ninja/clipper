@@ -7,6 +7,7 @@ const engine = require("./engine");
 const { createQueue } = require("./queue");
 const images = require("./images");
 const converter = require("./convert");
+const vertical = require("./vertical");
 const shorts = require("./shorts");
 const captions = require("./captions");
 const { FONTS } = require("./fonts");
@@ -18,6 +19,7 @@ const BROWSERS = ["none", "firefox", "chrome", "edge", "brave", "safari"];
 const DEFAULTS = { skin: "signal", simultaneous: 3, browser: "none", deepgramKey: "", anthropicKey: "" };
 let win = null;
 let queue = null;
+let refreshed = false;
 
 const dataDir = () => app.getPath("userData");
 const settingsFile = () => path.join(dataDir(), "settings.json");
@@ -83,14 +85,28 @@ async function runJob(job, onProgress, handle) {
     job.title = (await core.getInfo(ytdlp, job.url, loginArgs())).title;
   }
   if (handle.cancelled) throw Object.assign(new Error("Cancelled."), { cancelled: true });
-  return core.makeClip(
+  const attempt = () => core.makeClip(
     {
       ytdlp, ffmpeg: engine.ffmpegPath(), url: job.url, title: job.title, start: job.start, end: job.end,
-      height: job.height, exact: job.exact, format: job.format, dir: outputDir(), extra: loginArgs(),
+      height: job.height, exact: job.exact, format: job.format, dir: outputDir(), extra: loginArgs(), vertical: job.vertical,
     },
     onProgress,
     handle
   );
+  try {
+    return await attempt();
+  } catch (e) {
+    if (!e.soundOnly || handle.cancelled) throw e;
+    // Sound without picture nearly always means the engine is out of date: update it and try once more.
+    onProgress({ stage: "Updating the download engine", fraction: 0 });
+    await engine.update(dataDir()).catch(() => {});
+    try {
+      return await attempt();
+    } catch (again) {
+      if (!again.soundOnly) throw again;
+      throw new Error("Only this video's sound could be downloaded, not its picture, even after updating the download engine. The site may be limiting this video: try again later, or choose your browser under Settings → Use logins from.");
+    }
+  }
 }
 
 let pushTimer = null;
@@ -154,6 +170,12 @@ ipcMain.handle("state", async () => {
   let error = null;
   try {
     version = await engine.ensure(dataDir());
+    // Keep the engine current, but never hold the window up for long if the connection is slow.
+    if (!refreshed) {
+      refreshed = true;
+      await Promise.race([engine.refreshIfStale(dataDir()), new Promise((r) => setTimeout(r, 15_000))]);
+      version = (await engine.version(dataDir())) || version;
+    }
   } catch (e) {
     error = e.message;
   }
@@ -205,6 +227,8 @@ ipcMain.handle("add", async (_e, items) => {
     queue.add({
       url: link.url, site: link.site, label: link.label, title: item.title ? String(item.title).slice(0, 300) : "",
       kind: "video", start, end, height, exact: !!item.exact, format: ["original", "mp3"].includes(item.format) ? item.format : "h264",
+      // Vertical reframing is offered for trimmed sections only.
+      vertical: trim && vertical.FRAMING[item.vertical] ? item.vertical : null,
     });
     added++;
   }

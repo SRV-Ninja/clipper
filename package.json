@@ -1,7 +1,7 @@
 {
   "name": "srv-studio",
   "productName": "SRV Studio",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Download and trim videos, make shorts from long recordings, save pictures and convert files.",
   "author": "SRV Studio",
   "private": true,
