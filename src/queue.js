@@ -51,7 +51,7 @@ function createQueue({ runJob, getLimit, onChange, onDone, historyFile }) {
       })
       .catch((e) => {
         if (e.cancelled || handle.cancelled) Object.assign(job, { status: "cancelled", stage: "", error: null });
-        else Object.assign(job, { status: "failed", stage: "", error: e.message || "Something went wrong." });
+        else Object.assign(job, { status: "failed", stage: "", error: e.message || "Something went wrong.", details: e.details || "" });
         job.finishedAt = Date.now();
       })
       .finally(() => {

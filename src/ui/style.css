@@ -97,6 +97,7 @@ textarea::placeholder { color: var(--muted); font-family: var(--sans); }
 .check input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
 @media (max-width: 820px) { .cap-grid { grid-template-columns: 1fr; } }
 #framing { margin-left: 8px; }
+.details { flex-basis: 100%; margin: 4px 0 0; padding: 12px 14px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 var(--mono); color: var(--muted); user-select: text; }
 .seg.is-disabled { opacity: 0.3; pointer-events: none; }
 .guide { list-style: none; margin-top: 14px; display: grid; gap: 4px; color: var(--muted); font-size: 12.5px; }
 .guide strong { color: var(--fg); font-weight: 500; }

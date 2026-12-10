@@ -37,7 +37,7 @@ On first launch the app downloads its download engine (yt-dlp) into its own data
 
 ## Release new installers
 
-Push a tag that starts with `v` (for example `v0.6.1`). GitHub builds the Windows installer and the Mac disk
+Push a tag that starts with `v` (for example `v0.6.2`). GitHub builds the Windows installer and the Mac disk
 images and attaches them to a release on the repository's Releases page:
 
 - `SRV-Studio-Setup-<version>.exe` for Windows

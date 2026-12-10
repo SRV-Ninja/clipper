@@ -80,19 +80,21 @@ async function runJob(job, onProgress, handle) {
       handle
     );
   }
+  // Used without the browser's logins if those can't be read: see core.withLoginFallback.
+  const noLogins = () => onProgress({ stage: "Continuing without browser logins", fraction: 0, note: `The logins saved in ${settings().browser} couldn't be read, so this was done without them.` });
   if (!job.title) {
     onProgress({ stage: "Looking up the video", fraction: 0 });
-    job.title = (await core.getInfo(ytdlp, job.url, loginArgs())).title;
+    job.title = (await core.withLoginFallback(loginArgs(), (extra) => core.getInfo(ytdlp, job.url, extra), noLogins)).title;
   }
   if (handle.cancelled) throw Object.assign(new Error("Cancelled."), { cancelled: true });
-  const attempt = () => core.makeClip(
+  const attempt = () => core.withLoginFallback(loginArgs(), (extra) => core.makeClip(
     {
       ytdlp, ffmpeg: engine.ffmpegPath(), url: job.url, title: job.title, start: job.start, end: job.end,
-      height: job.height, exact: job.exact, format: job.format, dir: outputDir(), extra: loginArgs(), vertical: job.vertical,
+      height: job.height, exact: job.exact, format: job.format, dir: outputDir(), extra, vertical: job.vertical,
     },
     onProgress,
     handle
-  );
+  ), noLogins);
   try {
     return await attempt();
   } catch (e) {
@@ -104,7 +106,7 @@ async function runJob(job, onProgress, handle) {
       return await attempt();
     } catch (again) {
       if (!again.soundOnly) throw again;
-      throw new Error("Only this video's sound could be downloaded, not its picture, even after updating the download engine. The site may be limiting this video: try again later, or choose your browser under Settings → Use logins from.");
+      throw new Error("Only this video's sound could be downloaded, not its picture, even after updating the download engine. The site may be limiting this connection for now: try again in a few hours, or try a lower quality.");
     }
   }
 }
@@ -206,7 +208,7 @@ ipcMain.handle("choose-folder", async () => {
 ipcMain.handle("info", async (_e, url) => {
   const link = core.parseLink(url);
   if (!link) throw new Error("That isn't a link to a supported site.");
-  const info = await core.getInfo(engine.enginePath(dataDir()), link.url, loginArgs());
+  const info = await core.withLoginFallback(loginArgs(), (extra) => core.getInfo(engine.enginePath(dataDir()), link.url, extra));
   return { ...info, site: link.site, label: link.label, url: link.url, id: link.id || null };
 });
 

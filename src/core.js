@@ -57,14 +57,22 @@ function parseLink(input) {
   return { site: match.site, label: match.label, url: url.href };
 }
 
+/** True when the engine failed because it couldn't read the logins saved in the chosen browser. */
+function isLoginReadError(raw) {
+  return /could not (find|copy)[^\n]*cookie|failed to (decrypt|load|read)[^\n]*cookie|cookie[s]? database|unsupported browser|could not find .* (profile|keyring)|permission denied[^\n]*cookie|no such file[^\n]*cookie|extracting cookies from[^\n]*\n[^\n]*error/i.test(String(raw));
+}
+
 function friendlyError(raw) {
   const s = String(raw).toLowerCase();
+  if (isLoginReadError(raw)) return "The logins saved in that browser couldn't be read. Close that browser completely and try again, or set Settings → Use logins from to No browser.";
   if (s.includes("private video") || s.includes("this account is private")) return "That video is private.";
   if (s.includes("confirm your age") || s.includes("age-restricted")) return "That video is age-restricted and can't be fetched.";
-  if (s.includes("login required") || s.includes("log in") || s.includes("rate-limit reached") || s.includes("cookies"))
-    return "This site wants a login. In Settings, choose the browser you're signed in with, then try again.";
+  // The site's robot check. It is about this internet connection, not about the app or the video.
+  if (/confirm you.{0,3}re not a bot/.test(s) || s.includes("http error 429"))
+    return "The site is asking this connection to prove it isn't a robot, which happens after many downloads in a short time. It usually clears within a few hours. Normal downloads may still work while trims don't.";
+  if (s.includes("login required") || s.includes("log in to") || s.includes("rate-limit reached") || s.includes("members-only") || s.includes("sign in to"))
+    return "This video is only shown to signed-in visitors. Sign in to the site in Firefox on this computer, then choose Firefox under Settings → Use logins from.";
   if (s.includes("video unavailable") || s.includes("is not available") || s.includes("has been removed")) return "That video is unavailable.";
-  if (s.includes("sign in to confirm") || s.includes("http error 429")) return "The site is rate-limiting this connection. Wait a few minutes and try again.";
   if (s.includes("requested format is not available")) return "That quality isn't available for this video.";
   if (s.includes("no sound")) return "That video has no sound to save as MP3.";
   if (s.includes("no video") || s.includes("unsupported url")) return "No video was found at that link.";
@@ -74,13 +82,35 @@ function friendlyError(raw) {
   return last ? last.replace(/^ERROR:\s*/i, "").slice(0, 200) : "Something went wrong. Try updating the engine in Settings.";
 }
 
+/** An error in plain words, carrying the engine's own message for anyone who needs to see it. */
+function engineError(raw) {
+  const text = String(raw).trim();
+  return Object.assign(new Error(friendlyError(text)), { details: text.slice(-1500), loginRead: isLoginReadError(text) });
+}
+
+/**
+ * Runs `task(extra)` with the browser-login options, and if the only problem is that the browser's
+ * logins couldn't be read, runs it once more without them. A login problem must never stop
+ * downloads that don't need a login. `onFallback` is told when that happened.
+ */
+async function withLoginFallback(extra, task, onFallback) {
+  try {
+    return await task(extra);
+  } catch (e) {
+    if (!e.loginRead || !extra.length) throw e;
+    const result = await task([]);
+    if (onFallback) onFallback();
+    return result;
+  }
+}
+
 /** Title, length and best available quality for a video. `extra` carries login options. */
 function getInfo(ytdlp, url, extra = []) {
   return new Promise((resolve, reject) => {
     execFile(ytdlp, ["-J", "--no-playlist", "--playlist-items", "1", "--no-warnings", ...extra, "--", url],
       { timeout: 90_000, maxBuffer: 128 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
-        if (err) return reject(new Error(friendlyError(stderr || err.message)));
+        if (err) return reject(engineError(stderr || err.message));
         try {
           let j = JSON.parse(stdout);
           if (Array.isArray(j.entries)) j = j.entries[0] || j; // posts with several videos: take the first
@@ -190,16 +220,22 @@ function videoSeconds(ffmpeg, file) {
       // Older and newer ffmpeg spell the size differently ("kB" / "KiB"); both report zero for an empty track.
       const size = /video:\s*(\d+)\s*(?:KiB|kB)/i.exec(text);
       const time = [...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop();
-      if (!time || (size && Number(size[1]) === 0)) return resolve(0);
-      resolve(time[1] * 3600 + time[2] * 60 + Number(time[3]));
+      const empty = /nothing was encoded|matches no streams|time=N\/A/i.test(text) || (size && Number(size[1]) === 0);
+      if (empty) return resolve(0);
+      // A report in a form this code doesn't recognise is "don't know", never "no picture".
+      resolve(time ? time[1] * 3600 + time[2] * 60 + Number(time[3]) : null);
     });
   });
 }
 
 /** True when the file has a picture lasting at least half the length expected (or half its own length). */
 async function hasPicture(ffmpeg, file, seconds) {
-  const expected = seconds || (await probe(ffmpeg, file)).duration;
-  return (await videoSeconds(ffmpeg, file)) >= Math.max(0.3, expected * 0.5);
+  const info = await probe(ffmpeg, file);
+  const found = await videoSeconds(ffmpeg, file);
+  // When the measurement can't be read, fall back to the plain question of whether there is a picture track,
+  // so a good download is never refused over a wording difference between ffmpeg versions.
+  if (found === null) return !!info.video;
+  return found >= Math.max(0.3, (seconds || info.duration) * 0.5);
 }
 
 /**
@@ -327,7 +363,7 @@ async function makeClip(opts, onProgress, handle = {}) {
   } catch (e) {
     cleanup();
     if (e.cancelled || e.soundOnly) throw e;
-    throw new Error(friendlyError(e.tail || e.message));
+    throw engineError(e.tail || e.message);
   }
 }
 
@@ -336,4 +372,4 @@ function cancel(handle) {
   handle.child?.kill();
 }
 
-module.exports = { QUALITIES, SITES, toUrl, runTracked, videoSeconds, hasPicture, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };
+module.exports = { QUALITIES, SITES, toUrl, runTracked, videoSeconds, hasPicture, isLoginReadError, withLoginFallback, engineError, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };

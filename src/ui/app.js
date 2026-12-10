@@ -12,6 +12,7 @@ const state = {
   info: null, start: 0, end: 0, seen: null, toastFile: null, files: [], target: null,
   shorts: { count: 0, length: "medium", layout: "fit", captions: "on", file: null }, cap: null, style: null, hasTranscriptionKey: false,
 };
+const openDetails = new Set();
 let player = null;
 let previewTimer = null;
 let toastTimer = null;
@@ -693,8 +694,20 @@ function renderLists() {
     } else {
       text.append(el("strong", null, j.title || j.url),
         el("span", j.status === "failed" ? "hint is-error" : "hint", j.status === "failed" ? j.error : "Cancelled"));
-      li.append(text, button("btn btn-ghost btn-sm", "Try again", () => window.api.retry(j.id)),
-        button("text-btn", "Remove", () => window.api.remove(j.id)));
+      li.append(text, button("btn btn-ghost btn-sm", "Try again", () => window.api.retry(j.id)));
+      if (j.details) {
+        // What the site or the engine actually said, for when the plain-words message isn't enough.
+        const box = el("pre", "details", j.details);
+        box.hidden = !openDetails.has(j.id);
+        li.append(button("text-btn", "Details", () => {
+          openDetails.has(j.id) ? openDetails.delete(j.id) : openDetails.add(j.id);
+          box.hidden = !openDetails.has(j.id);
+        }), button("text-btn", "Copy details", async (e) => {
+          await navigator.clipboard.writeText(`${j.error}\n\n${j.details}`).catch(() => {});
+          e.target.textContent = "Copied";
+        }));
+        li.append(button("text-btn", "Remove", () => window.api.remove(j.id)), box);
+      } else li.append(button("text-btn", "Remove", () => window.api.remove(j.id)));
     }
     d.appendChild(li);
   }

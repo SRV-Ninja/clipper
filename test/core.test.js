@@ -98,8 +98,37 @@ const ffmpeg = require("ffmpeg-static");
   assert.equal(fs.readdirSync(base.dir).length, filesBefore, "nothing is saved when only sound arrives");
   assert.equal(path.extname(await core.makeClip({ ...base, title: "Sound only", format: "mp3" }, () => {})), ".mp3");
 
+  // Messages: the robot check is not a login request, and a browser whose logins can't be read is named as such.
+  const robot = "ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.";
+  assert.match(core.friendlyError(robot), /prove it isn't a robot/);
+  assert.equal(core.isLoginReadError(robot), false);
+  const unreadable = "Extracting cookies from chrome\nERROR: Could not copy Chrome cookie database. See https://example.invalid for more info";
+  assert.equal(core.isLoginReadError(unreadable), true);
+  assert.match(core.friendlyError(unreadable), /logins saved in that browser couldn't be read/);
+  assert.match(core.friendlyError("ERROR: [Instagram] x: login required"), /only shown to signed-in visitors/);
+  const wrapped = core.engineError(unreadable);
+  assert.ok(wrapped.loginRead && wrapped.details.includes("Could not copy Chrome cookie database"), "the engine's own words are kept for the Details view");
+  // A browser whose logins can't be read must not stop a download that doesn't need them.
+  const tried = [];
+  let told = 0;
+  const viaFallback = await core.withLoginFallback(["--cookies-from-browser", "chrome"], async (extra) => {
+    tried.push(extra.length);
+    if (extra.length) throw core.engineError(unreadable);
+    return "saved";
+  }, () => told++);
+  assert.deepEqual([viaFallback, tried, told], ["saved", [2, 0], 1]);
+  await assert.rejects(core.withLoginFallback(["--cookies-from-browser", "chrome"], async () => { throw core.engineError(robot); }), /robot/, "other failures are not retried without logins");
+  await assert.rejects(core.withLoginFallback([], async () => { throw core.engineError(unreadable); }), /couldn't be read/);
+
+  // If ffmpeg words its report in a way this code doesn't know, a good file is still accepted.
+  const odd = path.join(dir, "odd-ffmpeg.sh");
+  fs.writeFileSync(odd, `#!/bin/sh\n"${ffmpeg}" "$@" 2>&1 >/dev/null | grep -v -e "time=" -e "video:" -e "nothing was encoded" 1>&2\n`, { mode: 0o755 });
+  assert.equal(await core.videoSeconds(odd, h264), null, "an unreadable report means don't know");
+  assert.equal(await core.hasPicture(odd, h264, 0), true);
+  assert.equal(await core.hasPicture(odd, soundOnly, 0), false);
+
   process.env.FAKE_SRC = "FAIL";
-  await assert.rejects(core.makeClip({ ...base, format: "h264" }, () => {}), /wants a login/);
+  await assert.rejects(core.makeClip({ ...base, format: "h264" }, () => {}), /only shown to signed-in visitors/);
   await assert.rejects(core.makeClip({ ...base, ytdlp: path.join(dir, "missing"), format: "h264" }, () => {}), /engine is missing/);
 
   // Images: what gets fetched for each kind of link.
