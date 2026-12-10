@@ -180,6 +180,29 @@ function probe(ffmpeg, file) {
 const videoCodec = (ffmpeg, file) => probe(ffmpeg, file).then((p) => p.video);
 
 /**
+ * How many seconds of picture a file really holds. A picture track can be present and still be empty,
+ * so the track is copied out (nothing is decoded, which keeps this quick) and what came through is measured.
+ */
+function videoSeconds(ffmpeg, file) {
+  return new Promise((resolve) => {
+    execFile(ffmpeg, ["-hide_banner", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "null", "-"], { windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (_err, _out, stderr) => {
+      const text = String(stderr);
+      // Older and newer ffmpeg spell the size differently ("kB" / "KiB"); both report zero for an empty track.
+      const size = /video:\s*(\d+)\s*(?:KiB|kB)/i.exec(text);
+      const time = [...text.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop();
+      if (!time || (size && Number(size[1]) === 0)) return resolve(0);
+      resolve(time[1] * 3600 + time[2] * 60 + Number(time[3]));
+    });
+  });
+}
+
+/** True when the file has a picture lasting at least half the length expected (or half its own length). */
+async function hasPicture(ffmpeg, file, seconds) {
+  const expected = seconds || (await probe(ffmpeg, file)).duration;
+  return (await videoSeconds(ffmpeg, file)) >= Math.max(0.3, expected * 0.5);
+}
+
+/**
  * Downloads one video (or one section of it) and leaves a single file in `dir`.
  * format "h264": MP4 with H.264 + AAC, which every editor opens (re-encodes only what isn't already that).
  * format "original": whatever the site serves, in an MKV, untouched.
@@ -193,17 +216,61 @@ async function makeClip(opts, onProgress, handle = {}) {
   const range = section ? ` [${stamp(start)}-${stamp(end)}]` : "";
   const base = safeName(title) + range + (section && !mp3 ? ` ${height}p` : "");
   const raw = freePath(dir, `${base}.download`, "mkv");
-  const cleanup = () => fs.rmSync(raw, { force: true });
+  const whole = freePath(dir, `${base}.whole`, "mkv");
+  const cleanup = () => {
+    fs.rmSync(raw, { force: true });
+    fs.rmSync(whole, { force: true });
+  };
   const stage = section && exact ? "Downloading and cutting" : "Downloading";
+  const length = section ? end - start : 0;
+  // What counts as a usable download: a picture with real frames in it, or sound when an MP3 was asked for.
+  const usable = async (file, seconds) => fs.existsSync(file) && (mp3 ? !!(await probe(ffmpeg, file)).audio : hasPicture(ffmpeg, file, seconds));
 
   try {
     onProgress({ stage, fraction: 0 });
-    await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra, audioOnly: mp3 }), section ? end - start : 0,
-      (f) => onProgress({ stage, fraction: f }), handle);
+    let failure = null;
+    try {
+      await runTracked(ytdlp, ytdlpArgs({ url, start, end, height, exact, ffmpeg, out: raw, extra, audioOnly: mp3 }), length,
+        (f) => onProgress({ stage, fraction: f }), handle);
+    } catch (e) {
+      // A failed section download gets a second chance below; anything else is reported as it is.
+      if (e.cancelled || !section) throw e;
+      failure = e;
+    }
+    let good = await usable(raw, length);
+
+    if (!good && section) {
+      // Asking a site for just one section uses a different kind of download from fetching the whole video,
+      // and sites sometimes answer it with sound only or an empty picture. Fetching the whole video and
+      // cutting it here is slower, but it is the kind of download that works.
+      fs.rmSync(raw, { force: true });
+      onProgress({ stage: "Downloading the whole video", fraction: 0 });
+      try {
+        await runTracked(ytdlp, ytdlpArgs({ url, height, exact: false, ffmpeg, out: whole, extra, audioOnly: mp3 }), 0,
+          (f) => onProgress({ stage: "Downloading the whole video", fraction: f }), handle);
+      } catch (e) {
+        if (e.cancelled) throw e;
+        // If the whole video fails too, the first failure is the more telling one.
+        throw failure || e;
+      }
+      if (!(await usable(whole, 0))) throw Object.assign(new Error(SOUND_ONLY), { soundOnly: true });
+      onProgress({ stage: "Cutting the section", fraction: 0 });
+      // Sound is always decoded when cutting: copied as it is, it can run on past the end of the section.
+      // "Fast" keeps the picture untouched (so it starts on the nearest keyframe); "Exact" re-encodes it.
+      const cut = mp3 ? ["-vn", "-c:a", "pcm_s16le"]
+        : exact ? ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]
+        : ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"];
+      await runTracked(ffmpeg, ["-y", "-ss", String(start), "-i", whole, "-t", String(length), ...cut, raw], length,
+        (f) => onProgress({ stage: "Cutting the section", fraction: f }), handle);
+      fs.rmSync(whole, { force: true });
+      good = await usable(raw, length);
+      onProgress({ stage: "Cutting the section", fraction: 0.99, note: "The site wouldn't send just this section, so the whole video was downloaded and the section was cut on this computer." });
+    } else if (failure) throw failure;
+
     if (!fs.existsSync(raw)) throw Object.assign(new Error("no file"), { tail: "No video was found at that link." });
     // An engine that has fallen behind a site's changes can be handed the sound without the picture.
     // Saving that as a "video" would be wrong, so it is reported instead.
-    if (!mp3 && !(await probe(ffmpeg, raw)).video) throw Object.assign(new Error(SOUND_ONLY), { soundOnly: true });
+    if (!mp3 && !good) throw Object.assign(new Error(SOUND_ONLY), { soundOnly: true });
 
     if (mp3) {
       const out = freePath(dir, base, "mp3");
@@ -250,6 +317,11 @@ async function makeClip(opts, onProgress, handle = {}) {
       fs.rmSync(out, { force: true });
       throw e;
     }
+    // Last check on the finished file itself: it must contain a picture, not just carry the .mp4 name.
+    if (!(await hasPicture(ffmpeg, out, length))) {
+      fs.rmSync(out, { force: true });
+      throw Object.assign(new Error(SOUND_ONLY), { soundOnly: true });
+    }
     cleanup();
     return out;
   } catch (e) {
@@ -264,4 +336,4 @@ function cancel(handle) {
   handle.child?.kill();
 }
 
-module.exports = { QUALITIES, SITES, toUrl, runTracked, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };
+module.exports = { QUALITIES, SITES, toUrl, runTracked, videoSeconds, hasPicture, parseVideoId, parseLink, getInfo, makeClip, cancel, safeName, freePath, ytdlpArgs, probe, videoCodec, friendlyError };

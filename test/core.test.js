@@ -55,7 +55,7 @@ const ffmpeg = require("ffmpeg-static");
 
   // Stand-in for yt-dlp: copies a sample to wherever "-o" points. FAKE_SRC picks which one.
   fs.writeFileSync(path.join(dir, "fake.js"),
-    `const a=process.argv; const src=process.env.FAKE_SRC; if(src==="FAIL"){console.error("ERROR: [Instagram] abc: login required");process.exit(1)}
+    `const a=process.argv; const sec=process.env.FAKE_SECTION_SRC; const src=(sec && a.includes("--download-sections")) ? sec : process.env.FAKE_SRC; if(src==="FAIL"){console.error("ERROR: [Instagram] abc: login required");process.exit(1)}
      setTimeout(()=>{require("fs").copyFileSync(src, a[a.indexOf("-o")+1]); console.log("[download] 100%")}, Number(process.env.FAKE_DELAY||0));`);
   const fake = path.join(dir, "fake.sh");
   fs.writeFileSync(fake, `#!/bin/sh\nexec node "$(dirname "$0")/fake.js" "$@"\n`, { mode: 0o755 });
@@ -256,6 +256,47 @@ const ffmpeg = require("ffmpeg-static");
   await assert.rejects(shorts.makeShorts({ ...job, keys: {} }, () => {}), /transcription key/);
   await assert.rejects(shorts.makeShorts({ ...job, file: h264 }, () => {}, {}, { transcribe: async () => said }), /under a minute/);
   assert.equal(fs.readdirSync(shortsDir).length, 2, "failed runs leave no folder behind");
+
+  // Trimming asks the site for one section, and a site can answer that with an empty picture, with sound
+  // only, or with an error, while whole-video downloads still work. The trim must then be cut locally.
+  const whole10 = path.join(dir, "whole10.mkv");
+  const emptyPicture = path.join(dir, "empty-picture.mkv");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine", "-t", "10", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", whole10]);
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine", "-t", "3", "-vf", "trim=start=50", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", emptyPicture]);
+  assert.deepEqual([(await core.probe(ffmpeg, emptyPicture)).video, await core.videoSeconds(ffmpeg, emptyPicture), await core.hasPicture(ffmpeg, emptyPicture, 3)], ["h264", 0, false], "a picture track with nothing in it is not a picture");
+  assert.ok(Math.abs((await core.videoSeconds(ffmpeg, whole10)) - 10) < 0.3 && (await core.hasPicture(ffmpeg, whole10, 0)));
+  assert.deepEqual([await core.videoSeconds(ffmpeg, soundOnly), await core.hasPicture(ffmpeg, soundOnly, 0)], [0, false]);
+  process.env.FAKE_SRC = whole10;
+  const trimDir = path.join(dir, "trims");
+  for (const [bad, label] of [[emptyPicture, "empty picture"], [soundOnly, "sound only"], ["FAIL", "an error"]]) {
+    process.env.FAKE_SECTION_SRC = bad;
+    const seen = [];
+    const said = [];
+    const t = await core.makeClip({ ...base, dir: trimDir, title: `Trim ${label}`, start: 5, end: 8, format: "h264" }, (p) => { seen.push(p.stage); if (p.note) said.push(p.note); });
+    const ti = await core.probe(ffmpeg, t);
+    assert.equal(ti.video, "h264", `a section answered with ${label} still gives a real video`);
+    assert.ok(Math.abs(ti.duration - 3) < 0.3 && Math.abs((await core.videoSeconds(ffmpeg, t)) - 3) < 0.3, `the cut is 3 seconds of picture, as asked (${label})`);
+    assert.ok(seen.includes("Downloading the whole video") && seen.includes("Cutting the section") && /whole video was downloaded/.test(said.join(" ")));
+  }
+  // Fast cut kept in the site's own format, MP3 and vertical all go through the same rescue.
+  process.env.FAKE_SECTION_SRC = emptyPicture;
+  const fastCut = await core.makeClip({ ...base, dir: trimDir, title: "Fast", start: 4, end: 8, exact: false, format: "original" }, () => {});
+  assert.ok(path.extname(fastCut) === ".mkv" && (await core.hasPicture(ffmpeg, fastCut, 3)));
+  const fastInfo = await core.probe(ffmpeg, fastCut);
+  assert.ok(fastInfo.duration >= 3.5 && fastInfo.duration <= 9, `a fast cut is about the length asked for, got ${fastInfo.duration}`);
+  process.env.FAKE_SECTION_SRC = "FAIL";
+  const mp3Cut = await core.makeClip({ ...base, dir: trimDir, title: "Sound", start: 5, end: 8, format: "mp3" }, () => {});
+  assert.ok(Math.abs((await core.probe(ffmpeg, mp3Cut)).duration - 3) < 0.3);
+  process.env.FAKE_SECTION_SRC = emptyPicture;
+  const tallCut = await core.makeClip({ ...base, dir: trimDir, title: "Tall", start: 5, end: 8, format: "h264", vertical: "fill" }, () => {});
+  assert.deepEqual([(await core.probe(ffmpeg, tallCut)).width, (await core.probe(ffmpeg, tallCut)).height], [1080, 1920]);
+  assert.deepEqual(fs.readdirSync(trimDir).filter((f) => f.includes(".download") || f.includes(".whole")), [], "no working files are left behind");
+  // When even the whole video has no picture, nothing is saved and the engine-update retry takes over.
+  process.env.FAKE_SRC = soundOnly;
+  const kept = fs.readdirSync(trimDir).length;
+  await assert.rejects(core.makeClip({ ...base, dir: trimDir, title: "Hopeless", start: 5, end: 8, format: "h264" }, () => {}), (e) => e.soundOnly === true);
+  assert.equal(fs.readdirSync(trimDir).length, kept);
+  delete process.env.FAKE_SECTION_SRC;
 
   // Vertical trims: 1080x1920 whatever the source, falling back to a centre crop when no face is found.
   const tall = path.join(dir, "tall.mp4");
